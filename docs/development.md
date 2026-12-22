@@ -12,7 +12,8 @@ pip install -r requirements-test.txt
 
 The `requirements-test.txt` variant intentionally omits `torch` / `transformers`
 / `PySide6` so it installs in seconds and is fine for headless CI. The detector
-tests use a stub backend, so no heavy ML deps are needed to run the suite.
+tests stub the models, so no heavy ML deps are needed to run the suite. With the
+full `requirements.txt` installed, the desktop UI tests run too, offscreen.
 
 ## Tests
 
@@ -28,6 +29,12 @@ Tests are split per-module:
 | `tests/test_storage.py`       | `storage.{label_storage,frame_storage}`              |
 | `tests/test_exporter.py`      | `core.exporter` — YOLO + COCO export                  |
 | `tests/test_detectors.py`     | `core.auto_annotator` facade + RT-DETR routing (stub) |
+| `tests/test_segmentation.py`  | `core.segmentation` — mask to polygon conversion     |
+| `tests/test_rfdetr_detector.py` | RF-DETR backend (stubbed `rfdetr`)                 |
+| `tests/test_grounded_sam_detector.py` | Prompt handling, box to polygon refinement   |
+| `tests/test_ensemble_detector.py` | NMS / NMM merging, ensemble members              |
+| `tests/test_auto_annotation.py` | Options, output toggles, class ids, manager, tracking |
+| `tests/test_qt_ui.py`         | Model panel, canvas editing, detection flow (needs PySide6) |
 | `tests/test_loaders.py`       | `core.{image_loader,image_frame_extractor}`          |
 | `tests/test_image_utils.py`   | `utils.image_utils` — drawing, resizing               |
 | `tests/test_config.py`        | `utils.config` defaults                              |

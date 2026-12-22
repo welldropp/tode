@@ -1,6 +1,10 @@
 # tode
 
-A fast, open-source annotation tool for video frames and images — bounding boxes, polygon segmentation, and image classification — powered by RT-DETR auto-annotation and a built-in web server for multi-user workflows. Ships as a PySide6 desktop app with a one-click installer.
+A fast, open-source annotation tool for video frames and images — bounding boxes, polygon segmentation, and image classification. Auto-annotate with RT-DETR, RF-DETR, Grounding DINO + SAM 2, or an ensemble of them, all running locally. Ships as a PySide6 desktop app with a one-click installer, plus a web server for multi-user workflows.
+
+![tode desktop app: an ensemble of RT-DETR, RF-DETR and Grounding DINO + SAM 2 outputs bounding boxes and segmentation polygons in one pass](docs/images/tode_screenshot.png)
+
+<sub>One **Detect Frame** click with the ensemble. "thatched roof" is not a class the detectors were trained on; it was found from the text prompt. Photo: [Taronga Zoo, Sydney 2007](https://www.flickr.com/photos/96147639@N00/363931462) by Rob Chandler, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), annotations added.</sub>
 
 ---
 
@@ -12,9 +16,13 @@ A fast, open-source annotation tool for video frames and images — bounding box
   - [Opening a Source](#opening-a-source)
   - [Annotation Types](#annotation-types)
   - [Keyboard Shortcuts](#keyboard-shortcuts)
-  - [Playback Controls](#playback-controls)
-  - [YOLO Models](#yolo-models)
   - [Exporting](#exporting)
+- [Auto-Annotation Models](#auto-annotation-models)
+  - [RT-DETR](#rt-detr)
+  - [RF-DETR](#rf-detr)
+  - [Grounding DINO + SAM 2](#grounding-dino--sam-2)
+  - [Ensemble](#ensemble)
+- [Simultaneous BBox & Polygon Controls](#simultaneous-bbox--polygon-controls)
 - [Web Server](#web-server)
   - [Starting the Server](#starting-the-server)
   - [REST API](#rest-api)
@@ -29,22 +37,30 @@ A fast, open-source annotation tool for video frames and images — bounding box
 
 ## Features
 
+**Auto-annotation**
+- **RT-DETR** — fast bounding boxes for the 80 COCO classes
+- **RF-DETR** — bounding boxes, or instance segmentation with the `rfdetr-seg-*` checkpoints
+- **Grounding DINO + SAM 2** — zero-shot: finds whatever you name in a text prompt or in your class list, and outlines it
+- **Ensemble** — runs several models and merges their results with NMS or NMM, with adjustable confidence and IoU
+- **Boxes, polygons, or both in one pass** — two independent output toggles
+- Masks become simplified polygons (80 vertices at most) that you can edit by hand
+- Optional ByteTrack tracking when detecting on all frames of a video
+- Runs locally with openly licensed weights that download on first use; no API key needed
+
 **Desktop app (PySide6)**
-- Auto-annotate with RT-DETR (HuggingFace transformers + supervision) — one frame or all at once
 - Three annotation types: **bounding box**, **polygon segmentation**, **image classification**
 - Click-and-drag box drawing with full resize / move handles
-- Polygon draw mode — click to place vertices, double-click to close, Escape to cancel
-- Play/pause video with variable speed (0.5× / 1× / 2× / 4×) and Space bar toggle
+- Polygon drawing and editing — drag, add, and delete vertices, or move the whole outline
+- One frame at a time or all at once, on videos, images, and image folders
 - Adjustable **frame step** — load every Nth frame for fast navigation on long videos
-- Manual class names + confidence threshold slider
-- Live log viewer, class-filter, per-frame undo (clear), label persistence across sessions
+- Class manager (rename, merge, delete), dataset health report, and settings presets
+- Live log viewer, per-frame clear, label persistence across sessions
 
 **Export formats**
-- YOLO (images/ + labels/ + data.yaml)
-- COCO JSON
+- YOLO (images/ + labels/ + labels_seg/ + data.yaml)
+- COCO JSON, including segmentation
 - Pascal VOC XML
 - CSV
-- JSON
 
 **Web server (FastAPI)**
 - REST API for projects, frame upload, per-frame annotations, ZIP export
@@ -74,12 +90,24 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 # 4. Launch the desktop app
-python main.py
+python main.py                     # weights download when a model is first used
 
 # 5. (Optional) Install and launch the web server
 pip install -r requirements-server.txt
 python run_server.py               # → http://localhost:8000
 ```
+
+**Your first auto-annotation**
+
+1. Click **📂 Open** and pick a video or image, or **📁 Folder** for a set of images.
+2. Under **Auto-annotation model**, choose **RF-DETR** for the COCO classes. For anything else, choose **Grounding DINO + SAM 2** and type what to look for, such as `hard hat, safety vest`.
+3. Tick **Output Bounding Boxes**, **Output Segmentation Polygons**, or both.
+4. Press **⚡ Detect Frame** (`Y`), correct the result on the canvas, then run **🔁 Detect All Frames**.
+5. **💾 Save** (`Ctrl+S`) and **📤 Export** (`Ctrl+E`).
+
+A CUDA GPU is used automatically when PyTorch finds one. Everything also runs on a CPU, but Grounding DINO + SAM 2 then takes several seconds or more per frame.
+
+Already have an older checkout? Run `pip install -r requirements.txt` again: RF-DETR is a new dependency, and SAM 2 needs `transformers` 4.56 or newer.
 
 > **Prefer a one-click install?** tode also ships as a WEKA-style installer
 > (`tode-setup.exe` on Windows, a tarball on Linux) that bundles Python and all
@@ -93,9 +121,10 @@ python run_server.py               # → http://localhost:8000
 
 | Toolbar button | Action |
 |---|---|
-| `📂 Open` | Tabbed dialog — Video / Image / Image Folder |
-| `🎬 Video` | Direct video file picker |
-| `🖼 Image` | Single image or image folder |
+| `📂 Open` | Pick a video or an image |
+| `🎬 Video` | Pick a video, then choose the frame step |
+| `🖼 Image` | Pick a single image |
+| `📁 Folder` | Pick a folder of images |
 
 **Click the canvas** when no source is loaded to open the file picker directly.
 
@@ -103,27 +132,37 @@ python run_server.py               # → http://localhost:8000
 
 **Supported image formats:** JPG, PNG, BMP, TIFF, WEBP
 
-**Frame Step** — the Open dialog includes a "Video frame step" spinbox (1–30). At `step=5` a 30 fps video loads 6× fewer frames; at `step=1` (default) every frame is indexed. Frames not yet extracted from the background thread are decoded on-demand.
+**Frame Step** — opening a video asks for a step (1–30). At `step=5` a 30 fps video loads 6× fewer frames; at `step=1` (default) every frame is indexed. Frames not yet extracted from the background thread are decoded on-demand.
 
 ---
 
 ### Annotation Types
 
-Select the annotation type from the mode bar above the canvas.
+Pick the mode in the **Mode** list. New annotations get the class typed in **Class for new annotation**.
 
 #### Bounding Box (`W` key → Draw mode)
 1. Click and drag on the canvas to draw a box
-2. Click inside a drawn box to select it — 8 resize handles appear
+2. In **View** mode, click inside a box to select it — 8 resize handles appear
 3. Drag a handle to resize; drag the body to move
-4. Click an empty area or press `V` / `Esc` to deselect
+4. Click an empty area to deselect
 
-#### Polygon Segmentation (`⬠ Polygon` button)
+#### Polygon Segmentation (**Polygon** mode)
 1. Click to place each vertex
 2. **Double-click** to close the polygon and commit it
-3. **Escape** cancels the polygon in progress
+3. **Escape** or a right-click cancels the polygon in progress
 4. Saved in YOLO-seg format (`.seg.txt` sidecar)
 
-#### Image Classification (`🏷 Cls` button)
+Polygons, whether drawn or detected, are edited in **View** mode. Click one to select it, then:
+
+| Action | Result |
+|---|---|
+| Drag a vertex | Reshape the outline |
+| Drag inside the outline | Move the whole polygon |
+| Double-click an edge | Add a vertex |
+| Right-click a vertex | Delete it (three always remain) |
+| Click again on the same spot | Select the box or polygon underneath |
+
+#### Image Classification (`🏷 Classify frame` button)
 - Assigns a single class label to the whole frame (no spatial extent)
 - Saved as a `.cls.txt` sidecar
 
@@ -138,46 +177,13 @@ Select the annotation type from the mode bar above the canvas.
 | `Home` | Jump to first frame |
 | `End` | Jump to last frame |
 | `W` | Switch to **Draw Box** mode |
-| `V` / `Esc` | Switch to **View** mode / cancel polygon |
-| `Space` | Toggle play / pause |
-| `Y` | Run RT-DETR on the current frame |
+| `V` | Switch to **View** mode |
+| `Esc` | Cancel the polygon in progress |
+| `Y` | Auto-annotate the current frame |
 | `Ctrl+S` | Save annotations |
 | `Ctrl+E` | Export dataset |
 | `Ctrl+O` | Open source dialog |
 | `Delete` | Clear all annotations on the current frame |
-
----
-
-### Playback Controls
-
-The navigation bar has five buttons:
-
-```
-⏮   ◀   ▶/⏸   ▶   ⏭
-```
-
-- **▶** (purple) — click or press `Space` to start auto-advance
-- **⏸** (pink) — shown while playing; click or press `Space` to pause
-- Speed row below: `0.5×` `1×` `2×` `4×`
-- Any navigation button (⏮ ◀ ▶ ⏭) stops playback automatically
-
----
-
-### RT-DETR Models
-
-The control panel has an **RT-DETR model** dropdown (HuggingFace ids).
-
-| Model | Backbone | Speed | Accuracy |
-|---|---|---|---|
-| `PekingU/rtdetr_r18vd` | ResNet-18 | Fastest | Good |
-| `PekingU/rtdetr_r34vd` | ResNet-34 | Fast | Better |
-| `PekingU/rtdetr_r50vd` | ResNet-50 | Medium | High (default) |
-| `PekingU/rtdetr_r101vd` | ResNet-101 | Slow | Best |
-| `PekingU/rtdetr_v2_r18vd` / `_r50vd` | RT-DETRv2 | — | improved |
-
-Weights are **auto-downloaded from the HuggingFace Hub** on first use and cached
-— no local weight files to manage. Set a different default with the
-`TODE_RTDETR_MODEL` environment variable.
 
 ---
 
@@ -187,17 +193,119 @@ Click **📤 Export** and choose a format and output folder.
 
 | Format | Output |
 |---|---|
-| **YOLO** | `images/` + `labels/` + `data.yaml` — ready for `yolo train` |
-| **COCO** | `annotations.json` (images, annotations, categories) |
-| **Pascal VOC** | One XML per image |
-| **CSV** | One row per bounding box |
-| **JSON** | Custom JSON with all annotation types |
+| **YOLO** | `images/` + `labels/` + `data.yaml` — ready for `yolo train`; polygons in `labels_seg/` (YOLO-seg) |
+| **COCO** | `annotations.json` (images, annotations with `segmentation`, categories) |
+| **Pascal VOC** | One XML per image (boxes only) |
+| **CSV** | One row per bounding box (boxes only) |
 
-Only annotated frames are exported. Frame files are renumbered sequentially (`img_1`, `img_2`, …) so images and labels always match 1-to-1.
+In COCO, a polygon is attached to the box it outlines; a polygon without a box becomes an annotation of its own. To train a YOLO segmentation model, use the files in `labels_seg/` as the `labels/` folder.
 
 The YOLO/COCO export uses the standard dataset layout, so the result feeds
 straight into any detection trainer (RT-DETR fine-tuning via `transformers`,
 or any framework that reads YOLO `data.yaml` / COCO `annotations.json`).
+
+---
+
+## Auto-Annotation Models
+
+Pick a model family under **Auto-annotation model**, then a checkpoint.
+
+| | RT-DETR | RF-DETR | Grounding DINO + SAM 2 | Ensemble |
+|---|---|---|---|---|
+| **Bounding boxes** | ✅ | ✅ | ✅ | ✅ |
+| **Segmentation polygons** | — | ✅ `rfdetr-seg-*` | ✅ | ✅ if a member segments |
+| **Classes** | 80 COCO classes | 80 COCO classes | Anything you can name | Those of its members |
+| **Text prompts** | — | — | Required | Required with Grounding DINO + SAM 2 |
+| **Speed** | Fast | Fast | Slow | Sum of its members |
+| **Best for** | Quick boxes | Boxes and masks of common objects | Classes no detector was trained on | Fewer missed objects |
+| **Library** | `transformers` | `rfdetr` | `transformers` | `supervision` |
+| **Weights license** | Apache-2.0 | Apache-2.0 | Apache-2.0 | That of its members |
+
+Weights are downloaded on first use and cached, so later runs work offline. Without a connection, set `HF_HUB_OFFLINE=1` to skip the slow attempts to check for updates. Your images never leave your machine.
+
+Models name and number classes differently. tode keeps one class list per project, so for example `motorbike` from one model and `motorcycle` from another share a single class id.
+
+### RT-DETR
+
+| Checkpoint | Backbone | Speed | Accuracy |
+|---|---|---|---|
+| `PekingU/rtdetr_r18vd` | ResNet-18 | Fastest | Good |
+| `PekingU/rtdetr_r34vd` | ResNet-34 | Fast | Better |
+| `PekingU/rtdetr_r50vd` (default) | ResNet-50 | Medium | High |
+| `PekingU/rtdetr_r101vd` | ResNet-101 | Slow | Best |
+| `PekingU/rtdetr_v2_r18vd`, `PekingU/rtdetr_v2_r50vd` | RT-DETRv2 | — | Improved |
+
+Set a different default, including your own fine-tuned HuggingFace checkpoint, with the `TODE_RTDETR_MODEL` environment variable.
+
+### RF-DETR
+
+| Checkpoints | Output |
+|---|---|
+| `rfdetr-seg-preview` (default) | Boxes and polygons |
+| `rfdetr-seg-nano`, `rfdetr-seg-small`, `rfdetr-seg-medium`, `rfdetr-seg-large` | Boxes and polygons, from fastest to most accurate |
+| `rfdetr-nano`, `rfdetr-small`, `rfdetr-medium`, `rfdetr-base`, `rfdetr-large` | Boxes only |
+
+`rfdetr-seg` is accepted as a short name for `rfdetr-seg-medium`. The XL and 2XL detection checkpoints are left out because their weights are not under an open-source license.
+
+### Grounding DINO + SAM 2
+
+Grounding DINO finds boxes for the classes you name, and SAM 2 refines each box into a polygon.
+
+| Checkpoint | Grounding DINO | SAM 2.1 |
+|---|---|---|
+| `grounded-sam2-tiny` (default) | `IDEA-Research/grounding-dino-tiny` | `facebook/sam2.1-hiera-tiny` |
+| `grounded-sam2-small` | `IDEA-Research/grounding-dino-tiny` | `facebook/sam2.1-hiera-small` |
+| `grounded-sam2-base` | `IDEA-Research/grounding-dino-base` | `facebook/sam2.1-hiera-base-plus` |
+| `grounded-sam2-large` | `IDEA-Research/grounding-dino-base` | `facebook/sam2.1-hiera-large` |
+
+- Type prompts separated by commas in **Text prompts**: `hard hat, safety vest`.
+- Leave the field empty to use the classes you added in **🏷 Classes** or drew yourself. They are shown in grey in the field.
+- Short, concrete nouns work best. If objects are missed, lower **Confidence**.
+- With polygons switched off, SAM 2 is neither downloaded nor run.
+
+### Ensemble
+
+Tick two or three models and choose a checkpoint for each. All of them run on every frame, and detections of the same class that overlap are combined:
+
+| Strategy | Result for each group of overlapping detections |
+|---|---|
+| **NMS · keep best** | The most confident box. If its model cannot segment, it takes the polygon another model found for the same object |
+| **NMM · merge boxes** | One box around the whole group, with the polygons united |
+
+- **IoU** sets how much two detections must overlap to count as the same object. **Confidence** applies to every member.
+- An object found only by a box-only model has no polygon, so it is absent when only polygons are output.
+- **⚙ Settings → Class-agnostic NMS** also combines overlapping detections of different classes.
+- All members stay in memory together, so choose smaller checkpoints on a small GPU.
+
+---
+
+## Simultaneous BBox & Polygon Controls
+
+Two independent toggles decide what auto-annotation writes:
+
+| Output Bounding Boxes | Output Segmentation Polygons | Result |
+|:---:|:---:|---|
+| ☑ | ☑ | Boxes and polygons of the same objects, in one pass |
+| ☑ | ☐ | Boxes only (skips the segmentation work) |
+| ☐ | ☑ | Polygons only |
+
+- An **enabled** output replaces all annotations of that type on the frame, including hand-drawn ones.
+- A **disabled** output removes what an earlier detection left on the frame, and keeps what you drew yourself. Labels reloaded from disk count as yours, because the label files store no confidence.
+- The polygon toggle is greyed out for models that only produce boxes. Existing polygons are then treated as if the toggle were off.
+
+The same switches exist in code:
+
+```python
+from core.annotation_options import AnnotationOptions
+
+manager.detector.configure(AnnotationOptions(
+    model_id="ensemble",
+    ensemble_members=("PekingU/rtdetr_r50vd", "rfdetr-seg-preview", "grounded-sam2-tiny"),
+    ensemble_strategy="nms",
+    prompts=("hard hat", "safety vest"),
+))
+manager.auto_annotate_all(output_boxes=True, output_polygons=True)
+```
 
 ---
 
@@ -305,17 +413,28 @@ tode/
 │   │   ├── frame_extractor.py      # sequential JPEG frame extraction
 │   │   ├── image_loader.py         # single image / folder loader
 │   │   ├── image_frame_extractor.py
-│   │   ├── auto_annotator.py       # RT-DETR detector facade (thread-safe)
+│   │   ├── auto_annotator.py       # detector facade (thread-safe)
+│   │   ├── annotation_options.py   # settings of one auto-annotation run
+│   │   ├── model_catalog.py        # model families and what they can output
+│   │   ├── class_names.py          # class names / ids shared by all models, prompts
+│   │   ├── segmentation.py         # mask ↔ polygon conversion
+│   │   ├── tracker.py              # ByteTrack tracking
 │   │   ├── exporter.py             # multi-format dataset export
 │   │   ├── base_detector.py
 │   │   ├── analytics/              # stats, report generator
-│   │   ├── detectors/              # RT-DETR (transformers + supervision) backend
+│   │   ├── detectors/
+│   │   │   ├── factory.py              # model id → backend
+│   │   │   ├── rtdetr_detector.py      # RT-DETR
+│   │   │   ├── rfdetr_detector.py      # RF-DETR boxes / segmentation
+│   │   │   ├── grounded_sam_detector.py  # Grounding DINO + SAM 2
+│   │   │   ├── ensemble_detector.py    # several models, NMS / NMM merging
+│   │   │   └── postprocess.py          # shared NMS and box conversion
 │   │   ├── exporters/              # YOLO / COCO / Pascal VOC / CSV / JSON
 │   │   ├── importers/              # YOLO / COCO / CSV / JSON importers
 │   │   └── pipeline/               # QueueManager, BatchProcessor, Scheduler
 │   │
 │   ├── models/
-│   │   ├── annotation_model.py     # BoundingBox, PolygonAnnotation,
+│   │   ├── annotation_model.py     # BoundingBox, PolygonAnnotation, DetectedObject,
 │   │   │                           # ImageClassification, FrameAnnotation
 │   │   ├── project_config.py
 │   │   ├── batch_config.py
@@ -332,8 +451,11 @@ tode/
 │   │
 │   └── ui/                         # PySide6 desktop UI
 │       ├── qt_main_window.py       # main window, toolbar, panel, event wiring
+│       ├── model_panel.py          # model selector, prompts, output toggles
 │       ├── qt_canvas.py            # annotation canvas (boxes + polygons)
-│       └── qt_workers.py           # QThread load / detect workers
+│       ├── qt_workers.py           # QThread load / detect workers
+│       ├── theme.py                # dark theme (icons in assets/)
+│       └── dialogs/                # settings, classes, export, health, logs
 │
 ├── server/                         # FastAPI web server (standalone)
 │   ├── app.py
@@ -343,6 +465,7 @@ tode/
 │   ├── services/                   # project, annotation, export services
 │   └── static/                     # index.html, app.js, style.css
 │
+├── docs/                           # architecture, development, screenshot
 ├── packaging/                      # PyInstaller spec + Inno Setup wizard + CI
 ├── tests/                          # pytest
 └── output/                         # generated files (gitignored)
@@ -357,7 +480,7 @@ pip install -r requirements-test.txt
 pytest tests/ -q
 ```
 
-135 tests covering loaders, extractors, exporters, importers, annotation models, storage, pipeline, analytics, and utilities.
+The suite covers the detection backends (mask-to-polygon conversion, prompt handling, ensemble merging, output toggles), loaders, extractors, exporters, importers, annotation models, storage, pipeline, analytics, and utilities. Models are stubbed, so nothing is downloaded. The desktop UI tests also run, offscreen, when `PySide6` is installed.
 
 ---
 
@@ -370,7 +493,7 @@ Build and run in a reproducible Linux environment with all dependencies pre-inst
 docker build -t tode .
 
 # Smoke test
-docker run --rm tode python -c "from core import YOLOAnnotator; print('OK')"
+docker run --rm tode python -c "from core import AutoAnnotator; print('OK')"
 
 # GUI on Linux (X11)
 xhost +local:docker
@@ -402,8 +525,8 @@ Licensed under the **MIT License** — see [`LICENSE`](LICENSE).
 tode is fully permissive: use it privately or commercially, modify it, and ship
 it in closed-source products — just keep the copyright notice. This is possible
 because every runtime dependency is permissively licensed: the **PySide6** GUI
-is **LGPL** (dynamically linked, no copyleft on your code), RT-DETR /
-`transformers` are Apache-2.0, `supervision` is MIT, and torch/OpenCV/numpy are
+is **LGPL** (dynamically linked, no copyleft on your code), `transformers`,
+`rfdetr` and all model weights are Apache-2.0, `supervision` is MIT, and torch/OpenCV/numpy are
 BSD/Apache.
 
 | Action | Allowed? |

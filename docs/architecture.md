@@ -7,10 +7,10 @@ import Qt.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  ui/        PySide6 — qt_main_window, qt_canvas, qt_workers        │  ← display layer
+│  ui/        PySide6 — qt_main_window, model_panel, qt_canvas     │  ← display layer
 ├─────────────────────────────────────────────────────────────────┤
 │  core/      annotation_manager, auto_annotator, exporter,        │
-│             detectors/rtdetr_detector, loaders                   │  ← headless app logic
+│             detectors/, segmentation, tracker, loaders           │  ← headless app logic
 ├─────────────────────────────────────────────────────────────────┤
 │  storage/   label_storage (YOLO/JSON), frame_storage             │  ← persistence
 ├─────────────────────────────────────────────────────────────────┤
@@ -19,38 +19,76 @@ import Qt.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-## Detection backend
+## Detection backends
 
-Detection is **RT-DETR** (Real-Time DEtection TRansformer) from HuggingFace
-`transformers` (Apache-2.0), with **supervision** for post-processing / NMS.
-
-```python
-from core.auto_annotator import AutoAnnotator          # facade
-from core.detectors.rtdetr_detector import RTDetrDetector
+```
+ModelPanel ──▶ AnnotationOptions ──▶ DetectWorker (QThread)
+                                          │
+                                          ▼
+              AnnotationManager ──▶ AutoAnnotator ──▶ BaseDetector
+                    │                 (facade, lock)    ├─ RTDetrDetector
+                    ▼                                   ├─ RFDetrDetector
+     FrameAnnotation.apply_detections                   ├─ GroundedSamDetector
+        (boxes and / or polygons)                       └─ EnsembleDetector ──▶ the others
 ```
 
-- `core.auto_annotator.AutoAnnotator` is the thread-safe facade every caller
-  uses (`annotate_frame`, `annotate_frames`, `class_names`, `confidence`, `iou`).
-- `core.detectors.rtdetr_detector.RTDetrDetector` implements `BaseDetector`.
-  torch / transformers / supervision are imported **lazily** inside its methods,
-  so importing the module (and constructing the facade) stays cheap.
-- Model weights are pulled from the HuggingFace Hub on first inference and
-  cached — there are no local weight files to manage. The model id is
-  configurable (`utils.config.RTDETR_MODELS`, default `PekingU/rtdetr_r50vd`).
+| Backend | Models | Library | Returns |
+|---|---|---|---|
+| `rtdetr_detector` | RT-DETR / RT-DETRv2 | `transformers` | boxes |
+| `rfdetr_detector` | RF-DETR, RF-DETR-Seg | `rfdetr` | boxes, or boxes and polygons |
+| `grounded_sam_detector` | Grounding DINO + SAM 2.1 | `transformers` | boxes and polygons for text prompts |
+| `ensemble_detector` | any of the above | `supervision` | merged boxes and polygons |
 
-## Why RT-DETR + supervision
+- `core.auto_annotator.AutoAnnotator` is the facade every caller uses. The model
+  id decides the backend (`core.model_catalog`, `core.detectors.factory`).
+  Loading and inference share one lock, so a model is never swapped while
+  another thread is using it.
+- `AnnotationOptions` is immutable: the UI builds one per run and hands it to the
+  worker thread, so changing a control never affects a run in progress.
+- Backends return `DetectedObject`s: a box plus zero or more outline parts.
+  `FrameAnnotation.apply_detections` applies the two output toggles.
+  `with_polygons=False` is passed down so that backends can skip segmentation.
+- torch, transformers, rfdetr and supervision are imported **lazily** inside the
+  methods, so importing a backend stays cheap and a missing package only matters
+  when its model is used. The error then says what to install.
+- Weights are downloaded on first use and cached. No API keys are involved.
 
-RT-DETR is anchor-free and NMS-light with strong accuracy at real-time speeds,
-and — unlike the previous YOLO/Ultralytics engine — carries an **Apache-2.0**
-license with no AGPL entanglement for downstream products. `supervision`
-provides a clean `Detections` representation and post-processing that the
-detector converts into the app's normalised `BoundingBox` model.
+### Adding a backend
+
+1. Implement `BaseDetector` in `core/detectors/`. Override `predict_batch` and
+   `supports_segmentation` if it produces polygons, `set_prompts` if it takes text.
+2. List its model ids in `utils/config.py` and its family in `core/model_catalog.py`.
+3. Create it in `core/detectors/factory.py`.
+
+### Masks to polygons
+
+`core.segmentation` turns a mask into polygons with `supervision.mask_to_polygons`,
+then makes them editable: holes are filled (the YOLO-seg format cannot store
+them), specks are dropped, and outlines are simplified to 80 vertices at most.
+The limits are the `POLYGON_*` constants in `utils/config.py`.
+
+### Class names and ids
+
+Backends disagree on both: RT-DETR says `motorbike`, RF-DETR says `motorcycle`
+and numbers classes 1–90 with gaps, and Grounding DINO numbers its prompts from
+zero. `AnnotationManager.class_ids` is the single list of a project. Detections
+are relabelled through `core.class_names.resolve_class`, which matches synonyms
+and never gives two classes the same id.
+
+## Why these models
+
+All of them, code and weights, are **Apache-2.0**, and `supervision` is MIT, so
+nothing restricts downstream products. The RF-DETR XL / 2XL detection weights are
+under a different license and are therefore not offered.
+
+`supervision` is pinned below 0.31, which removed the ByteTrack tracker that
+`core.tracker` uses.
 
 ## Note on the YOLO *format*
 
 The YOLO **dataset format** (`class cx cy w h`, normalised) is retained for
 export/import and on-disk labels. It is the de-facto standard training layout
-and is independent of the detector — RT-DETR datasets export/train in it too.
+and is independent of the detector.
 
 ## Packaging
 
