@@ -3,8 +3,8 @@
 ## Local setup
 
 ```bash
-git clone https://github.com/tedo001/tode.git
-cd tode
+git clone https://github.com/tedo001/tode.1.git
+cd tode.1
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 pip install -r requirements-test.txt

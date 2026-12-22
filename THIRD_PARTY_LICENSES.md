@@ -42,6 +42,9 @@ the property of its respective owners and licensed under the terms below.
 | File | Contains | License |
 |---|---|---|
 | `docs/images/tode_screenshot.png` | [Taronga Zoo, Sydney 2007](https://www.flickr.com/photos/96147639@N00/363931462) by Rob Chandler, shown in the app with annotations drawn over it | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| `docs/images/polygon_editing.png`, `text_prompts.png` | [FDI的臘腸狗](https://www.flickr.com/photos/enixii/437277328) by chia ying Yang, shown in the app with annotations drawn over it | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| `docs/images/output_both.jpg`, `output_boxes.jpg`, `output_polygons.jpg` | [African Adventure](https://www.flickr.com/photos/ladydragonflyherworld/4908888842) by LadyDragonflyCC, shown in the app with annotations drawn over it | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| `docs/images/web_server.png` | [Taronga Zoo, Sydney 2007](https://www.flickr.com/photos/96147639@N00/363931462) by Rob Chandler; [African Adventure](https://www.flickr.com/photos/ladydragonflyherworld/4908888842) by LadyDragonflyCC; [FDI的臘腸狗](https://www.flickr.com/photos/enixii/437277328) by chia ying Yang; [Sun in November? believe it](https://www.flickr.com/photos/mccun934/6307575796) by Mike McCune; [who are u lookin at](https://www.flickr.com/photos/13412697@N08/1366157429) by fnstein; [The "new" GMC Envoy](https://www.flickr.com/photos/aikos/15412845283) by Aiko, Thomas & Juliette+Isaac. Shown in the web app, the first with annotations drawn over it | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
 
 ## User-supplied content
 

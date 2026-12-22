@@ -11,6 +11,7 @@ A fast, open-source annotation tool for video frames and images — bounding box
 ## Contents
 
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Quick Start](#quick-start)
 - [Desktop App](#desktop-app)
   - [Opening a Source](#opening-a-source)
@@ -75,12 +76,44 @@ A fast, open-source annotation tool for video frames and images — bounding box
 
 ---
 
+## Screenshots
+
+**Edit any polygon.** Detected outlines are ordinary polygons: select one, then drag, add or delete its points. Here RF-DETR outlined the dog.
+
+![A dog outlined by RF-DETR, selected so that the points of its polygon can be dragged](docs/images/polygon_editing.png)
+
+**Annotate what you can name.** Grounding DINO + SAM 2 finds and outlines "red collar", a class no built-in detector knows.
+
+![Grounding DINO + SAM 2 with the text prompts dog, red collar and bicycle, each found with a box and a polygon](docs/images/text_prompts.png)
+
+**Choose the output.** The same photo with each combination of the two output toggles:
+
+| Boxes and polygons | Boxes only | Polygons only |
+|:---:|:---:|:---:|
+| ![Giraffe and zebras with boxes and polygons](docs/images/output_both.jpg) | ![The same animals with boxes only](docs/images/output_boxes.jpg) | ![The same animals with polygons only](docs/images/output_polygons.jpg) |
+
+**Manage the dataset.**
+
+| Dataset health | Export |
+|:---:|:---:|
+| ![Dataset health dialog with class balance and confidence distribution](docs/images/dataset_health.png) | ![Export dialog with format, split and destination](docs/images/export_dialog.png) |
+| **Classes** | **Settings** |
+| ![Class manager with colours, shortcut keys and annotation counts](docs/images/class_manager.png) | ![Detection settings and presets](docs/images/settings_dialog.png) |
+
+**Work in the browser.** The [web server](#web-server) auto-annotates boxes with RT-DETR:
+
+![The web app with giraffes and zebras annotated by RT-DETR](docs/images/web_server.png)
+
+<sub>Every annotation shown is unedited model output. Photos, all [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) with annotations added: [FDI的臘腸狗](https://www.flickr.com/photos/enixii/437277328) by chia ying Yang; [African Adventure](https://www.flickr.com/photos/ladydragonflyherworld/4908888842) by LadyDragonflyCC; [Taronga Zoo, Sydney 2007](https://www.flickr.com/photos/96147639@N00/363931462) by Rob Chandler. The other photos in the web app's frame strip are credited in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).</sub>
+
+---
+
 ## Quick Start
 
 ```bash
 # 1. Clone
-git clone https://github.com/tedo001/tode.git
-cd tode
+git clone https://github.com/tedo001/tode.1.git
+cd tode.1
 
 # 2. Virtual environment (Python 3.11 or 3.12)
 python3.12 -m venv .venv
@@ -467,7 +500,7 @@ tode/
 │   ├── services/                   # project, annotation, export services
 │   └── static/                     # index.html, app.js, style.css
 │
-├── docs/                           # architecture, development, screenshot
+├── docs/                           # architecture, development, screenshots
 ├── packaging/                      # PyInstaller spec + Inno Setup wizard + CI
 ├── tests/                          # pytest
 └── output/                         # generated files (gitignored)
