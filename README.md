@@ -223,7 +223,7 @@ Pick a model family under **Auto-annotation model**, then a checkpoint.
 | **Library** | `transformers` | `rfdetr` | `transformers` | `supervision` |
 | **Weights license** | Apache-2.0 | Apache-2.0 | Apache-2.0 | That of its members |
 
-Weights are downloaded on first use and cached, so later runs work offline. Without a connection, set `HF_HUB_OFFLINE=1` to skip the slow attempts to check for updates. Your images never leave your machine.
+Weights are downloaded on first use and cached, so later runs work offline. Without a connection, set `HF_HUB_OFFLINE=1` to skip slow connection attempts. Your images never leave your machine.
 
 Models name and number classes differently. tode keeps one class list per project, so for example `motorbike` from one model and `motorcycle` from another share a single class id.
 

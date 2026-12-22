@@ -56,6 +56,24 @@ GROUNDED_SAM_MODELS = {
     "grounded-sam2-large": ("IDEA-Research/grounding-dino-base", "facebook/sam2.1-hiera-large"),
 }
 
+# Commit of each HuggingFace model above, so that a change to a repository cannot
+# alter results or slip in other files. Models not listed here, such as a custom
+# TODE_RTDETR_MODEL, use the latest version.
+HF_REVISIONS = {
+    "PekingU/rtdetr_r18vd":              "ac77a11ff0170a41b771c03264987f8ce2b0d753",
+    "PekingU/rtdetr_r34vd":              "826c5207a5d14863c6dbfe2722a8f7971ac615f5",
+    "PekingU/rtdetr_r50vd":              "df939e661d8c52e80608d1ec566561aabd25a4e7",
+    "PekingU/rtdetr_r101vd":             "666b771116612e6e54adfdcb31a1b326f7595fbf",
+    "PekingU/rtdetr_v2_r18vd":           "5650961749fa93567c0d46fc7f43ea4f9e914107",
+    "PekingU/rtdetr_v2_r50vd":           "282494075698cab9faa1096ae26856890030c817",
+    "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+    "IDEA-Research/grounding-dino-base": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb",
+    "facebook/sam2.1-hiera-tiny":        "de431c4043854a71d8101e17995dfe596bf101a5",
+    "facebook/sam2.1-hiera-small":       "ee5bba1d82bb8749febdf90f45e84b687142ba03",
+    "facebook/sam2.1-hiera-base-plus":   "b7320756a13354e7530a63935656d35b2f91a290",
+    "facebook/sam2.1-hiera-large":       "665f8e2ad61cf5f53d65644ff27c8ee525124610",
+}
+
 # Pseudo model id: run several of the models above and merge their results.
 ENSEMBLE_MODEL = "ensemble"
 ENSEMBLE_DEFAULT_MEMBERS = [RTDETR_DEFAULT_MODEL, "rfdetr-seg-preview"]

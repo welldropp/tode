@@ -52,12 +52,15 @@ ModelPanel ──▶ AnnotationOptions ──▶ DetectWorker (QThread)
   methods, so importing a backend stays cheap and a missing package only matters
   when its model is used. The error then says what to install.
 - Weights are downloaded on first use and cached. No API keys are involved.
+  HuggingFace models are pinned to a commit in `utils.config.HF_REVISIONS`; to
+  move to a newer version, change the commit there. A custom model that is not
+  listed uses its latest version.
 
 ### Adding a backend
 
 1. Implement `BaseDetector` in `core/detectors/`. Override `predict_batch` and
    `supports_segmentation` if it produces polygons, `set_prompts` if it takes text.
-2. List its model ids in `utils/config.py` and its family in `core/model_catalog.py`.
+2. List its model ids in `utils/config.py` (HuggingFace ones in `HF_REVISIONS` too) and its family in `core/model_catalog.py`.
 3. Create it in `core/detectors/factory.py`.
 
 ### Masks to polygons

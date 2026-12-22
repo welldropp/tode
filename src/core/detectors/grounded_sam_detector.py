@@ -18,7 +18,7 @@ from core.class_names import clean_prompts
 from core.detectors.postprocess import nms_indices, to_bounding_box
 from core.segmentation import mask_to_annotations
 from models.annotation_model import BoundingBox, DetectedObject
-from utils.config import GROUNDED_SAM_MODELS
+from utils.config import GROUNDED_SAM_MODELS, HF_REVISIONS
 from utils.logger import get_logger
 
 log = get_logger("core.detectors.GroundedSamDetector")
@@ -73,8 +73,9 @@ class GroundedSamDetector(BaseDetector):
         self._device = "cuda" if torch.cuda.is_available() else "cpu"
         log.info(f"[Grounding DINO] loading '{dino_id}' on {self._device}…")
         try:
-            processor = AutoProcessor.from_pretrained(dino_id)
-            model = AutoModelForZeroShotObjectDetection.from_pretrained(dino_id)
+            revision = HF_REVISIONS[dino_id]
+            processor = AutoProcessor.from_pretrained(dino_id, revision=revision)
+            model = AutoModelForZeroShotObjectDetection.from_pretrained(dino_id, revision=revision)
         except Exception as exc:
             log.error(f"[Grounding DINO] load failed: {exc}", exc_info=True)
             raise
@@ -98,8 +99,9 @@ class GroundedSamDetector(BaseDetector):
         _, sam_id = GROUNDED_SAM_MODELS[self._model_id]
         log.info(f"[SAM 2] loading '{sam_id}' on {self._device}…")
         try:
-            self._sam_processor = Sam2Processor.from_pretrained(sam_id)
-            self._sam = Sam2Model.from_pretrained(sam_id).to(self._device).eval()
+            revision = HF_REVISIONS[sam_id]
+            self._sam_processor = Sam2Processor.from_pretrained(sam_id, revision=revision)
+            self._sam = Sam2Model.from_pretrained(sam_id, revision=revision).to(self._device).eval()
         except Exception as exc:
             log.error(f"[SAM 2] load failed: {exc}", exc_info=True)
             raise

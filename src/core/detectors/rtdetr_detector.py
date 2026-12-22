@@ -17,6 +17,7 @@ import cv2
 
 from core.base_detector import BaseDetector
 from models.annotation_model import BoundingBox
+from utils.config import HF_REVISIONS
 from utils.logger import get_logger
 
 log = get_logger("core.detectors.RTDetrDetector")
@@ -53,10 +54,11 @@ class RTDetrDetector(BaseDetector):
 
         self._device = "cuda" if torch.cuda.is_available() else "cpu"
         log.info(f"[RT-DETR] loading '{model_id}' on {self._device}…")
+        revision = HF_REVISIONS.get(model_id)       # None → latest
         try:
-            self._processor = AutoImageProcessor.from_pretrained(model_id)
+            self._processor = AutoImageProcessor.from_pretrained(model_id, revision=revision)
             self._model = (
-                AutoModelForObjectDetection.from_pretrained(model_id)
+                AutoModelForObjectDetection.from_pretrained(model_id, revision=revision)
                 .to(self._device)
                 .eval()
             )
