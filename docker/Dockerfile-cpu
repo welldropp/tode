@@ -2,7 +2,7 @@
 #
 # tode — CPU / headless image
 # ───────────────────────────
-# Headless RT-DETR inference on CPU (no Tk, no CUDA). Installs the CPU-only
+# Headless auto-annotation on CPU (no GUI, no CUDA). Installs the CPU-only
 # PyTorch wheels to keep the image smaller than the GPU build. Use for
 # headless batch annotation, CI jobs, and server-side dataset export.
 #
@@ -32,7 +32,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
 WORKDIR /app
 
 # CPU-only torch/torchvision from the PyTorch CPU wheel index, then the rest
-# of the runtime (transformers + supervision + headless cv2).
+# of the runtime (transformers + rfdetr + supervision + headless cv2).
 RUN pip install --upgrade pip \
     && pip install --index-url https://download.pytorch.org/whl/cpu \
         "torch>=2.2.0" "torchvision>=0.17.0" \
@@ -41,11 +41,12 @@ RUN pip install --upgrade pip \
         "Pillow>=10.0.0" \
         "numpy>=1.24.0,<3.0.0" \
         "requests>=2.28.0" \
-        "transformers>=4.48.0" \
-        "supervision>=0.22.0"
+        "transformers>=4.56.0" \
+        "rfdetr>=1.13.0,<2.0.0" \
+        "supervision>=0.30.0,<0.31.0"
 
 COPY . .
 
 VOLUME ["/app/output"]
 
-CMD ["python", "-c", "print('tode:cpu — RT-DETR headless build; import core.* from your own script')"]
+CMD ["python", "-c", "print('tode:cpu — headless build; import core.* from your own script')"]

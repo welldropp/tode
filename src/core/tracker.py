@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from models.annotation_model import BoundingBox
+from models.annotation_model import BoundingBox, DetectedObject
 from utils.logger import get_logger
 
 log = get_logger("core.FrameTracker")
@@ -67,6 +67,23 @@ class FrameTracker:
         """
         if img_w <= 0 or img_h <= 0:
             return boxes
+        return [box for _, box in self._track(boxes, img_w, img_h)]
+
+    def update_objects(
+        self, objects: list[DetectedObject], img_w: int, img_h: int,
+    ) -> list[DetectedObject]:
+        """Like :meth:`update`, but keeps each object's polygons with its box."""
+        if img_w <= 0 or img_h <= 0:
+            return objects
+        return [
+            DetectedObject(box, objects[i].polygons)
+            for i, box in self._track([o.box for o in objects], img_w, img_h)
+        ]
+
+    def _track(
+        self, boxes: list[BoundingBox], img_w: int, img_h: int,
+    ) -> list[tuple[int, BoundingBox]]:
+        """Advance one frame; return (input index, tracked box) pairs."""
         if not boxes:
             self._tracker.update_with_detections(self._empty_detections())
             return []
@@ -87,16 +104,20 @@ class FrameTracker:
         conf = np.array([b.confidence for b in boxes], dtype=np.float32)
         cls = np.array([b.class_id for b in boxes], dtype=int)
 
-        dets = self._sv.Detections(xyxy=xyxy, confidence=conf, class_id=cls)
+        dets = self._sv.Detections(
+            xyxy=xyxy, confidence=conf, class_id=cls, data={"index": np.arange(len(boxes))},
+        )
         tracked = self._tracker.update_with_detections(dets)
 
-        out: list[BoundingBox] = []
-        for (x1, y1, x2, y2), c, cid, tid in zip(
+        if len(tracked) == 0:
+            return []
+        out: list[tuple[int, BoundingBox]] = []
+        for (x1, y1, x2, y2), c, cid, tid, index in zip(
             tracked.xyxy, tracked.confidence, tracked.class_id, tracked.tracker_id,
-            strict=False,
+            tracked.data["index"], strict=False,
         ):
             cid = int(cid)
-            out.append(BoundingBox(
+            out.append((int(index), BoundingBox(
                 class_id   = cid,
                 class_name = names.get(cid, str(cid)),
                 x_center   = ((x1 + x2) / 2) / img_w,
@@ -105,5 +126,5 @@ class FrameTracker:
                 height     = (y2 - y1)       / img_h,
                 confidence = float(c),
                 track_id   = int(tid),
-            ))
+            )))
         return out

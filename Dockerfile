@@ -7,7 +7,7 @@
 #   docker build -t tode .
 #
 # Run (headless / CI — no GUI):
-#   docker run --rm -it tode python -c "from core import YOLOAnnotator"
+#   docker run --rm -it tode python -c "from core import AutoAnnotator"
 #
 # Run (Linux desktop with X11 forwarding):
 #   xhost +local:docker

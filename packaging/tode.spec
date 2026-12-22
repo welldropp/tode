@@ -1,11 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller build spec for the tode desktop application (RT-DETR edition).
+PyInstaller build spec for the tode desktop application.
 
 Produces a self-contained one-directory bundle under ``dist/tode`` that ships
-its own Python runtime and every dependency (torch, transformers, supervision,
-OpenCV, Tk). RT-DETR model weights are NOT bundled — they download from the
-HuggingFace Hub on first use.
+its own Python runtime and every dependency (torch, transformers, rfdetr,
+supervision, OpenCV, PySide6). Model weights are NOT bundled — they download on
+first use.
 
 Build:
     pyinstaller packaging/tode.spec
@@ -39,7 +39,7 @@ datas, binaries, hiddenimports = [], [], []
 
 # Third-party packages that need their data files / dynamic libs collected.
 for _pkg in (
-    "torch", "torchvision", "transformers", "supervision",
+    "torch", "torchvision", "transformers", "rfdetr", "supervision",
     "tokenizers", "safetensors", "huggingface_hub", "regex",
     "cv2", "PIL", "numpy", "PySide6",
 ):
@@ -58,6 +58,7 @@ for _pkg in ("core", "ui", "utils", "models", "storage"):
 # Application data files (absolute source paths, spec-relative → build-safe).
 if os.path.isdir(os.path.join(_ROOT, "server", "static")):
     datas += [(os.path.join(_ROOT, "server", "static"), "server/static")]
+datas += [(os.path.join(_SRC, "ui", "assets"), "ui/assets")]
 if os.path.isfile(os.path.join(_ROOT, "LICENSE")):
     datas += [(os.path.join(_ROOT, "LICENSE"), ".")]
 

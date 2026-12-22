@@ -2,7 +2,7 @@
 
 tode ships as a **WEKA-style installer**: a self-contained bundle (its own Python
 runtime + PySide6 + torch/transformers/supervision) wrapped in a setup wizard.
-RT-DETR model weights are **not** bundled — they download from the HuggingFace
+Model weights are **not** bundled — they download from the HuggingFace
 Hub on first use.
 
 ## What builds where

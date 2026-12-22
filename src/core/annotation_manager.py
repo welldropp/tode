@@ -6,10 +6,12 @@ from collections.abc import Callable
 import cv2
 
 from core.auto_annotator import AutoAnnotator
+from core.class_names import canonical_name, resolve_class
 from core.frame_extractor import FrameExtractor
 from core.video_loader import VideoLoader
 from models.annotation_model import (
     BoundingBox,
+    DetectedObject,
     FrameAnnotation,
     ImageClassification,
     PolygonAnnotation,
@@ -37,6 +39,12 @@ class AnnotationManager:
         self.f_store   = frame_storage
         self.l_store   = label_storage
         self._annotations: dict[int, FrameAnnotation] = {}
+        # Project class list (name → id). Labels saved earlier keep their ids.
+        self.class_ids: dict[str, int] = {
+            name: cid for cid, name in label_storage.class_map.items()
+        }
+        self._model_classes: set[str] = set()   # classes only a model brought in
+        self._stored: set[int] = set()          # frames with labels of ours on disk
         self._bg_thread: threading.Thread | None = None
         self._bg_progress = (0, 0)            # (done, total)
         log.info("AnnotationManager initialised")
@@ -130,7 +138,42 @@ class AnnotationManager:
     def all_frame_indices(self) -> list[int]:
         return sorted(self._annotations.keys())
 
-    def auto_annotate_frame(self, frame_index: int) -> FrameAnnotation:
+    # ── project classes ───────────────────────────────────────────────────────
+
+    def class_id_for(self, name: str) -> int:
+        """Id of a class the user named, adding it to the project if new."""
+        known, cid = resolve_class(self.class_ids, name)
+        self._model_classes.discard(known)
+        return cid
+
+    def manual_classes(self) -> list[str]:
+        """Classes the user defined, as opposed to a model's built-in vocabulary."""
+        ordered = sorted(self.class_ids.items(), key=lambda kv: kv[1])
+        return [name for name, _ in ordered if name not in self._model_classes]
+
+    def _register_model_classes(self) -> None:
+        """Add the detector's vocabulary to the project class list."""
+        prompted = {canonical_name(p) for p in self.detector.prompts}
+        for cid, name in sorted(self.detector.class_names.items()):
+            is_new = name not in self.class_ids
+            known, _ = resolve_class(self.class_ids, name, cid)
+            if is_new and known == name and canonical_name(name) not in prompted:
+                self._model_classes.add(name)
+
+    def _use_project_classes(self, objects: list[DetectedObject]) -> list[DetectedObject]:
+        """Relabel detections with the project's own class names and ids."""
+        for obj in objects:
+            name, cid = resolve_class(self.class_ids, obj.box.class_name, obj.box.class_id)
+            for item in (obj.box, *obj.polygons):
+                item.class_name, item.class_id = name, cid
+        return objects
+
+    # ── auto-annotation ───────────────────────────────────────────────────────
+
+    def auto_annotate_frame(
+        self, frame_index: int, output_boxes: bool = True, output_polygons: bool = True,
+    ) -> FrameAnnotation:
+        """Detect on one frame, storing boxes, polygons, or both."""
         log.debug(f"Auto-annotating frame {frame_index}")
         ann = self._annotations.get(frame_index)
         if ann is None:
@@ -140,19 +183,21 @@ class AnnotationManager:
         else:
             frame = self._read_frame_reliable(ann, frame_index)
 
-        ann.clear_boxes()
+        objects: list[DetectedObject] = []
         if frame is None:
             log.warning(
                 f"Frame {frame_index} could not be read — "
-                "skipping YOLO inference"
+                "skipping detection"
             )
         else:
-            boxes = self.detector.annotate_frame(frame)
-            for box in boxes:
-                ann.add_box(box)
+            objects = self.detector.predict_frames([frame], with_polygons=output_polygons)[0]
+        # A box-only model says nothing about polygons, so leave the user's alone.
+        output_polygons = output_polygons and self.detector.supports_segmentation
+        self._register_model_classes()
+        ann.apply_detections(self._use_project_classes(objects), output_boxes, output_polygons)
         log.info(
             f"Frame {frame_index} auto-annotated — "
-            f"{len(ann.boxes)} box(es)"
+            f"{len(ann.boxes)} box(es), {len(ann.polygons)} polygon(s)"
         )
         return ann
 
@@ -196,8 +241,14 @@ class AnnotationManager:
                 log.debug(f"Could not cache frame {frame_index}: {exc}")
         return frame
 
-    def auto_annotate_all(self, progress_callback=None, track: bool = False):
-        """Detect on every frame (batched).
+    def auto_annotate_all(
+        self,
+        progress_callback=None,
+        track: bool = False,
+        output_boxes: bool = True,
+        output_polygons: bool = True,
+    ):
+        """Detect on every frame (batched), storing boxes, polygons, or both.
 
         When ``track`` is True, detections are additionally run through a
         Kalman-filter ByteTrack tracker (Roboflow supervision) in frame order,
@@ -238,7 +289,9 @@ class AnnotationManager:
                     frames.append(frame)
 
             # Run batched detection; backends may optimise this
-            boxes_list = self.detector.annotate_frames(frames)
+            results = self.detector.predict_frames(frames, with_polygons=output_polygons)
+            segmented = output_polygons and self.detector.supports_segmentation
+            self._register_model_classes()
 
             # Apply detections back into annotations (in frame order for tracking)
             for rel_i, idx in enumerate(batch_idx):
@@ -246,19 +299,17 @@ class AnnotationManager:
                 if ann is None:
                     ann = FrameAnnotation(frame_index=idx)
                     self._annotations[idx] = ann
-                ann.clear_boxes()
-                boxes = boxes_list[rel_i] if rel_i < len(boxes_list) else []
+                objects = results[rel_i] if rel_i < len(results) else []
 
                 if tracker is not None:
                     frame = frames[rel_i]
                     if frame is not None:
                         h, w = frame.shape[:2]
-                        boxes = tracker.update(boxes, w, h)
+                        objects = tracker.update_objects(objects, w, h)
 
-                for box in boxes:
-                    ann.add_box(box)
-                # Refresh annotated flag
-                ann._refresh_annotated()
+                ann.apply_detections(
+                    self._use_project_classes(objects), output_boxes, segmented,
+                )
 
             # progress callback (converted to absolute)
             if progress_callback:
@@ -293,17 +344,23 @@ class AnnotationManager:
     def clear_frame(self, frame_index: int):
         ann = self._annotations.get(frame_index)
         if ann:
-            n = len(ann.boxes)
+            n_boxes, n_polys = len(ann.boxes), len(ann.polygons)
             ann.clear_boxes()
-            log.info(f"Cleared {n} box(es) from frame {frame_index}")
+            ann.clear_polygons()
+            log.info(
+                f"Cleared {n_boxes} box(es) and {n_polys} polygon(s) from frame {frame_index}"
+            )
 
     def save_annotations(self):
         saved = 0
         for ann in self._annotations.values():
-            if ann.is_annotated:
+            # Frames emptied since they were stored must be rewritten too, or
+            # their old labels would come back on the next load.
+            if ann.is_annotated or ann.frame_index in self._stored:
                 label_path     = self.l_store.save(ann)
                 ann.label_path = label_path
                 saved         += 1
+                self._stored.add(ann.frame_index)
                 log.debug(f"Saved frame {ann.frame_index} → {label_path}")
         log.info(f"Save complete — {saved} label file(s) written")
 
@@ -324,6 +381,7 @@ class AnnotationManager:
                 ann.classifications = classes
             if boxes or polys or classes:
                 ann._refresh_annotated()
+                self._stored.add(ann.frame_index)
                 loaded += 1
         log.info(f"Loaded existing labels for {loaded} frame(s)")
 

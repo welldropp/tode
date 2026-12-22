@@ -50,12 +50,33 @@ class BaseExporter(ABC):
         """
 
     def _label_files(self) -> list[str]:
-        """Return sorted list of ``.txt`` files in :attr:`labels_dir`."""
+        """Return sorted list of bounding-box ``.txt`` files in :attr:`labels_dir`.
+
+        The ``.seg.txt`` / ``.cls.txt`` sidecars hold other annotation types and
+        would be misread as boxes, so they are left out.
+        """
         if not os.path.isdir(self.labels_dir):
             return []
         return sorted(
-            f for f in os.listdir(self.labels_dir) if f.endswith(".txt")
+            f for f in os.listdir(self.labels_dir)
+            if f.endswith(".txt") and not f.endswith((".seg.txt", ".cls.txt"))
         )
+
+    def _parse_polygon_file(self, stem: str) -> list[dict]:
+        """Parse the frame's ``.seg.txt`` sidecar; empty when it has none."""
+        path = os.path.join(self.labels_dir, f"{stem}.seg.txt")
+        rows: list[dict] = []
+        if not os.path.isfile(path):
+            return rows
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 7:            # class id + at least three vertices
+                    continue
+                coords = [float(v) for v in parts[1:]]
+                points = list(zip(coords[0::2], coords[1::2], strict=False))
+                rows.append({"class_id": int(parts[0]), "points": points})
+        return rows
 
     def _parse_label_file(self, filename: str) -> list[dict]:
         """Parse a YOLO-format label file into a list of annotation dicts."""

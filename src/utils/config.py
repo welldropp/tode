@@ -31,12 +31,48 @@ RTDETR_MODELS = [
 ]
 RTDETR_DEFAULT_MODEL = os.environ.get("TODE_RTDETR_MODEL", "PekingU/rtdetr_r50vd")
 
+# RF-DETR (Roboflow `rfdetr` package). Only Apache-2.0 checkpoints are listed;
+# the XL / 2XL *detection* weights use a non-permissive platform licence.
+RFDETR_MODELS = [
+    "rfdetr-seg-preview",         # segmentation, balanced (default)
+    "rfdetr-seg-nano",            # segmentation, fastest
+    "rfdetr-seg-small",
+    "rfdetr-seg-medium",
+    "rfdetr-seg-large",           # segmentation, most accurate
+    "rfdetr-nano",                # boxes only from here down
+    "rfdetr-small",
+    "rfdetr-medium",
+    "rfdetr-base",
+    "rfdetr-large",
+]
+RFDETR_ALIASES = {"rfdetr-seg": "rfdetr-seg-medium"}
+
+# Zero-shot pipeline: Grounding DINO finds boxes from text, SAM 2 outlines them.
+# name → (Grounding DINO HuggingFace id, SAM 2 HuggingFace id), all Apache-2.0.
+GROUNDED_SAM_MODELS = {
+    "grounded-sam2-tiny":  ("IDEA-Research/grounding-dino-tiny", "facebook/sam2.1-hiera-tiny"),
+    "grounded-sam2-small": ("IDEA-Research/grounding-dino-tiny", "facebook/sam2.1-hiera-small"),
+    "grounded-sam2-base":  ("IDEA-Research/grounding-dino-base", "facebook/sam2.1-hiera-base-plus"),
+    "grounded-sam2-large": ("IDEA-Research/grounding-dino-base", "facebook/sam2.1-hiera-large"),
+}
+
+# Pseudo model id: run several of the models above and merge their results.
+ENSEMBLE_MODEL = "ensemble"
+ENSEMBLE_DEFAULT_MEMBERS = [RTDETR_DEFAULT_MODEL, "rfdetr-seg-preview"]
+
 # ── Inference defaults ────────────────────────────────────────────────────────
 DETECT_CONFIDENCE = 0.45
 DETECT_IOU        = 0.45
 DETECT_INPUT_SIZE = 640
 DETECT_BATCH_SIZE = 8
 DETECT_MAX_BOXES  = 100
+ENSEMBLE_STRATEGIES = ("nms", "nmm")   # suppress duplicates | merge them
+ENSEMBLE_IOU        = 0.55
+
+# ── Mask → polygon conversion ─────────────────────────────────────────────────
+POLYGON_TOLERANCE      = 0.002   # simplification, as a fraction of the perimeter
+POLYGON_MAX_POINTS     = 80      # hard cap so outlines stay editable by hand
+POLYGON_MIN_PART_RATIO = 0.10    # drop fragments below this share of the largest
 
 # ── UI colours ────────────────────────────────────────────────────────────────
 BG_DARK    = "#1e1e2e"
