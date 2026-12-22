@@ -654,7 +654,8 @@ class TodeMainWindow(QMainWindow):
             for a in self.manager._annotations.values()
             if a.boxes or a.polygons or opts.get("include_empty")
         )
-        random.Random(42).shuffle(stems)
+        # Not security-related; the fixed seed gives a dataset the same split every time.
+        random.Random(42).shuffle(stems)  # nosec B311
         n = len(stems)
         n_tr, n_va = n * train // 100, n * val // 100
         parts = {
