@@ -1,8 +1,8 @@
 """
 ui/dialogs/class_manager.py
 ────────────────────────────
-Class manager: colours, number-key hotkeys, box counts, and rename / merge /
-delete-with-boxes over the live annotations.
+Class manager: colours, number-key hotkeys, annotation counts, and rename /
+merge / delete over the live boxes and polygons.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from ui.qt_canvas import _class_color
 
 
 class ClassManagerDialog(QDialog):
-    """Edit the project's class set (name → id) and re-map existing boxes."""
+    """Edit the project's class set (name → id) and re-map existing annotations."""
 
     def __init__(self, parent, manager, class_ids: dict[str, int]):
         super().__init__(parent)
@@ -44,7 +44,7 @@ class ClassManagerDialog(QDialog):
         root.addLayout(head)
 
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["", "Name", "Key", "Boxes"])
+        self.table.setHorizontalHeaderLabels(["", "Name", "Key", "Annotations"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -57,7 +57,7 @@ class ClassManagerDialog(QDialog):
         for label, slot in (
             ("Rename", self._rename),
             ("Merge into…", self._merge),
-            ("Delete + boxes", self._delete),
+            ("Delete + annotations", self._delete),
         ):
             b = QPushButton(label)
             if label.startswith("Delete"):
@@ -69,16 +69,16 @@ class ClassManagerDialog(QDialog):
         self._reload()
 
     # ── helpers ────────────────────────────────────────────────────────────────
-    def _box_counts(self) -> dict[int, int]:
+    def _counts(self) -> dict[int, int]:
         counts: dict[int, int] = {}
         if self.manager is not None:
             for ann in self.manager._annotations.values():
-                for b in ann.boxes:
-                    counts[b.class_id] = counts.get(b.class_id, 0) + 1
+                for item in (*ann.boxes, *ann.polygons):
+                    counts[item.class_id] = counts.get(item.class_id, 0) + 1
         return counts
 
     def _reload(self):
-        counts = self._box_counts()
+        counts = self._counts()
         rows = sorted(self.class_ids.items(), key=lambda kv: kv[1])
         self.table.setRowCount(len(rows))
         for r, (name, cid) in enumerate(rows):
@@ -99,7 +99,7 @@ class ClassManagerDialog(QDialog):
         name = self.table.item(r, 1).text()
         return name, self.class_ids.get(name, -1)
 
-    def _apply_to_boxes(self, fn):
+    def _apply(self, fn):
         if self.manager is None:
             return
         for ann in self.manager._annotations.values():
@@ -110,9 +110,13 @@ class ClassManagerDialog(QDialog):
     def _add(self):
         name, ok = QInputDialog.getText(self, "New class", "Class name:")
         name = name.strip()
-        if ok and name and name not in self.class_ids:
+        if not (ok and name):
+            return
+        if self.manager is not None:
+            self.manager.class_id_for(name)      # also makes it a text prompt
+        elif name not in self.class_ids:
             self.class_ids[name] = max(self.class_ids.values(), default=-1) + 1
-            self._reload()
+        self._reload()
 
     def _rename(self):
         sel = self._selected()
@@ -126,10 +130,10 @@ class ClassManagerDialog(QDialog):
             self.class_ids[new] = cid
 
             def _rn(ann):
-                for b in ann.boxes:
-                    if b.class_id == cid:
-                        b.class_name = new
-            self._apply_to_boxes(_rn)
+                for item in (*ann.boxes, *ann.polygons):
+                    if item.class_id == cid:
+                        item.class_name = new
+            self._apply(_rn)
             self._reload()
 
     def _merge(self):
@@ -146,11 +150,11 @@ class ClassManagerDialog(QDialog):
         dst_id = self.class_ids[dst]
 
         def _mg(ann):
-            for b in ann.boxes:
-                if b.class_id == src_id:
-                    b.class_id = dst_id
-                    b.class_name = dst
-        self._apply_to_boxes(_mg)
+            for item in (*ann.boxes, *ann.polygons):
+                if item.class_id == src_id:
+                    item.class_id = dst_id
+                    item.class_name = dst
+        self._apply(_mg)
         self.class_ids.pop(src, None)
         self._reload()
 
@@ -161,12 +165,13 @@ class ClassManagerDialog(QDialog):
         name, cid = sel
         if QMessageBox.question(
             self, "Delete class",
-            f"Delete '{name}' and all its boxes?",
+            f"Delete '{name}' and all its boxes and polygons?",
         ) != QMessageBox.StandardButton.Yes:
             return
 
         def _del(ann):
             ann.boxes = [b for b in ann.boxes if b.class_id != cid]
-        self._apply_to_boxes(_del)
+            ann.polygons = [p for p in ann.polygons if p.class_id != cid]
+        self._apply(_del)
         self.class_ids.pop(name, None)
         self._reload()

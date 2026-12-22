@@ -21,6 +21,8 @@ from utils.config import (
     DETECT_INPUT_SIZE,
     DETECT_IOU,
     DETECT_MAX_BOXES,
+    ENSEMBLE_DEFAULT_MEMBERS,
+    ENSEMBLE_IOU,
     RTDETR_DEFAULT_MODEL,
 )
 from utils.logger import get_logger
@@ -40,6 +42,15 @@ DEFAULTS: dict = {
     "class_agnostic_nms":     False,
     "snap_to_edges":          False,
     "test_time_augmentation": False,
+    # auto-annotation output
+    "output_boxes":           True,
+    "output_polygons":        True,
+    # Grounding DINO: comma-separated; empty = use the project's class list
+    "text_prompts":           "",
+    # ensemble
+    "ensemble_members":       list(ENSEMBLE_DEFAULT_MEMBERS),
+    "ensemble_strategy":      "nms",         # nms | nmm
+    "ensemble_iou":           ENSEMBLE_IOU,
     # workflow
     "track_by_default":       False,
     # ui

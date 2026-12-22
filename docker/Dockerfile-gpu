@@ -10,7 +10,7 @@
 #
 # Run (headless, GPU):
 #   docker run --gpus all --rm -v $(pwd)/output:/app/output tode:gpu \
-#       python -c "from core import YOLOAnnotator"
+#       python -c "from core import AutoAnnotator"
 #
 # Run (with X11 GUI):
 #   xhost +local:docker

@@ -2,6 +2,7 @@
 core/exporters/yolo.py
 ────────────────────────
 Export annotations in YOLO v5+ format (labels/ + images/ + data.yaml).
+Segmentation polygons go to labels_seg/, one YOLO-seg file per frame.
 """
 from __future__ import annotations
 
@@ -34,6 +35,16 @@ class YOLOExporter(BaseExporter):
                     break
 
             count += len(self._parse_label_file(lbl_file))
+
+            polygons = self._parse_polygon_file(stem)
+            if polygons:
+                out_seg = os.path.join(self.output_dir, "labels_seg")
+                os.makedirs(out_seg, exist_ok=True)
+                shutil.copy2(
+                    os.path.join(self.labels_dir, f"{stem}.seg.txt"),
+                    os.path.join(out_seg, lbl_file),
+                )
+                count += len(polygons)
 
         self._write_yaml()
         return count

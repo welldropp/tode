@@ -58,6 +58,17 @@ class PolygonAnnotation:
 
 
 @dataclass
+class DetectedObject:
+    """
+    One object found by a detection backend: its box and, when the backend
+    segments, its outline. An object that is partly hidden can have several
+    outline parts, so ``polygons`` is a list.
+    """
+    box:      BoundingBox
+    polygons: list[PolygonAnnotation] = field(default_factory=list)
+
+
+@dataclass
 class ImageClassification:
     """Image-level classification label (no spatial extent)."""
     class_id:   int
@@ -90,6 +101,31 @@ class FrameAnnotation:
 
     def clear_boxes(self) -> None:
         self.boxes.clear()
+        self._refresh_annotated()
+
+    # ── auto-annotation ───────────────────────────────────────────────────────
+
+    def apply_detections(
+        self,
+        objects: list[DetectedObject],
+        output_boxes: bool = True,
+        output_polygons: bool = True,
+    ) -> None:
+        """
+        Store the result of one auto-annotation pass.
+
+        An enabled output replaces every annotation of that type. A disabled
+        output removes only what an earlier pass produced (confidence < 1) and
+        keeps the user's own annotations.
+        """
+        if output_boxes:
+            self.boxes = [obj.box for obj in objects]
+        else:
+            self.boxes = [b for b in self.boxes if b.confidence >= 1.0]
+        if output_polygons:
+            self.polygons = [poly for obj in objects for poly in obj.polygons]
+        else:
+            self.polygons = [p for p in self.polygons if p.confidence >= 1.0]
         self._refresh_annotated()
 
     # ── polygon helpers ───────────────────────────────────────────────────────

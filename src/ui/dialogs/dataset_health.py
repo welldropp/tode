@@ -43,16 +43,18 @@ def compute_health(manager) -> dict:
     total_frames = len(anns)
     boxes = [b for ann in anns for b in ann.boxes]
     n_boxes = len(boxes)
-    empty_frames = sum(1 for ann in anns if not ann.boxes)
-    need_review = sum(1 for b in boxes if b.confidence < _REVIEW_CUTOFF)
+    empty_frames = sum(1 for ann in anns if not (ann.boxes or ann.polygons))
+    # A frame's objects are its boxes, or its polygons when it has only those.
+    objects = [obj for ann in anns for obj in (ann.boxes or ann.polygons)]
+    need_review = sum(1 for obj in objects if obj.confidence < _REVIEW_CUTOFF)
 
     class_counts: dict[str, int] = {}
-    for b in boxes:
-        class_counts[b.class_name] = class_counts.get(b.class_name, 0) + 1
+    for obj in objects:
+        class_counts[obj.class_name] = class_counts.get(obj.class_name, 0) + 1
 
     conf_bins = [0] * 10
-    for b in boxes:
-        conf_bins[min(9, max(0, int(b.confidence * 10)))] += 1
+    for obj in objects:
+        conf_bins[min(9, max(0, int(obj.confidence * 10)))] += 1
 
     areas = [b.width * b.height for b in boxes]
     med_area = median(areas) if areas else 0.0
@@ -85,6 +87,7 @@ def compute_health(manager) -> dict:
 
     return {
         "boxes": n_boxes,
+        "polygons": sum(len(ann.polygons) for ann in anns),
         "frames": total_frames,
         "boxes_per_frame": (n_boxes / total_frames) if total_frames else 0.0,
         "need_review": need_review,
@@ -140,6 +143,7 @@ class DatasetHealthDialog(QDialog):
 
         tiles = QHBoxLayout()
         tiles.addWidget(_tile(f"{h['boxes']:,}", "boxes"))
+        tiles.addWidget(_tile(f"{h['polygons']:,}", "polygons"))
         tiles.addWidget(_tile(f"{h['boxes_per_frame']:.2f}", "boxes / frame"))
         tiles.addWidget(_tile(f"{h['need_review']}", "need review", "#e6a23c"))
         tiles.addWidget(_tile(f"{h['empty_frames']}", "empty frames"))

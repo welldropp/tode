@@ -81,9 +81,11 @@ class LabelStorage:
         return path
 
     def _save_polygons(self, ann: FrameAnnotation) -> None:
-        if not ann.polygons:
-            return
         path = self._label_path(ann.frame_index, ext=".seg.txt")
+        if not ann.polygons:
+            if os.path.exists(path):      # left over from an earlier save
+                os.remove(path)
+            return
         with open(path, "w", encoding="utf-8") as fh:
             for poly in ann.polygons:
                 fh.write(poly.to_yolo_seg_line() + "\n")
@@ -190,6 +192,11 @@ class LabelStorage:
         ]
 
     # ── class map sidecar ─────────────────────────────────────────────────────
+    @property
+    def class_map(self) -> dict[int, str]:
+        """class_id → class_name for every label saved in this project."""
+        return dict(self._class_map)
+
     def _classes_path(self) -> str:
         return os.path.join(self.base_dir, self.CLASSES_FILE)
 

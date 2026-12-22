@@ -11,6 +11,13 @@ import sys
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
+# A windowed build has no console, and the model download progress bars crash
+# when they write to a missing stream.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
 # ── OpenCV / FFmpeg thread safety ────────────────────────────────────────────
 # Must be set BEFORE the first `import cv2` anywhere in the process.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "threads;1")
