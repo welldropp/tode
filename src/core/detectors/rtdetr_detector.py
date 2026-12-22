@@ -138,7 +138,8 @@ class RTDetrDetector(BaseDetector):
 
         out: list[BoundingBox] = []
         for (x1, y1, x2, y2), conf, cls_id in zip(
-            detections.xyxy, detections.confidence, detections.class_id, strict=False,
+            # plain floats: the web server cannot serialize numpy ones
+            detections.xyxy.tolist(), detections.confidence, detections.class_id, strict=False,
         ):
             cid = int(cls_id)
             out.append(BoundingBox(

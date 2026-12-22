@@ -4,6 +4,8 @@ These tests exercise the facade wiring and the batch fallback path with a stub
 backend, so they run in headless CI without torch/transformers/supervision.
 Real RT-DETR inference is covered separately and skipped when torch is absent.
 """
+import json
+
 import numpy as np
 
 from core.auto_annotator import AutoAnnotator
@@ -66,6 +68,26 @@ class TestRTDetrDetectorConstruction:
     def test_detect_returns_empty_without_load(self):
         # RTDetrDetector.detect returns [] when the model isn't loaded.
         assert RTDetrDetector().detect(np.zeros((10, 10, 3), np.uint8)) == []
+
+    def test_boxes_can_be_serialized_to_json(self):
+        class Tensor:
+            def __init__(self, values, dtype):
+                self._array = np.array(values, dtype)
+
+            def detach(self):
+                return self
+
+            cpu = detach
+
+            def numpy(self):
+                return self._array
+
+        [box] = RTDetrDetector()._to_boxes({
+            "boxes": Tensor([[20, 10, 60, 30]], np.float32),
+            "scores": Tensor([0.75], np.float32), "labels": Tensor([1], np.int64),
+        }, img_w=80, img_h=40)
+        values = [box.x_center, box.y_center, box.width, box.height, box.confidence]
+        assert json.loads(json.dumps(values)) == [0.5, 0.5, 0.5, 0.5, 0.75]
 
 
 class TestFacadeRouting:

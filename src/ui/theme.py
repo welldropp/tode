@@ -60,6 +60,7 @@ QPushButton {{
     padding: 7px 12px;
 }}
 QPushButton:hover {{ background: {BORDER}; }}
+QPushButton:checked {{ border-color: {ACCENT}; background: {PANEL}; color: {ACCENT_HOVER}; font-weight: 600; }}
 QPushButton:disabled {{ color: {TEXT_MUTED}; background: {PANEL}; }}
 QPushButton#primary {{
     background: {ACCENT};

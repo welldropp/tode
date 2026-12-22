@@ -31,6 +31,7 @@ function toast(msg, type = "ok") {
 async function api(path, opts = {}) {
   const r = await fetch(API + path, opts);
   if (!r.ok) { const t = await r.text(); throw new Error(t || r.status); }
+  if (r.status === 204) return null;               // success without a body
   const ct = r.headers.get("content-type") || "";
   return ct.includes("application/json") ? r.json() : r;
 }
@@ -196,7 +197,8 @@ async function renderCanvas() {
     _img = imgEl;
     const container = document.getElementById("canvas-area");
     const maxW = container.clientWidth  - 16;
-    const maxH = container.clientHeight - 16;
+    const nav  = container.querySelector(".frame-nav");
+    const maxH = container.clientHeight - nav.offsetHeight - 16;
     const scale = Math.min(1, maxW / imgEl.naturalWidth, maxH / imgEl.naturalHeight);
     canvas.width  = Math.round(imgEl.naturalWidth  * scale);
     canvas.height = Math.round(imgEl.naturalHeight * scale);
@@ -405,7 +407,7 @@ async function saveAnnotations() {
   } catch (err) { toast("Save failed: " + err, "err"); }
 }
 
-// ── YOLO auto-annotate ────────────────────────────────────────────────────────
+// ── auto-annotate (RT-DETR) ────────────────────────────────────────────────────────
 const yoloBtn  = document.getElementById("yolo-btn");
 const yoloConf = document.getElementById("yolo-conf");
 const yoloVal  = document.getElementById("yolo-conf-val");
@@ -426,7 +428,7 @@ yoloBtn.addEventListener("click", async () => {
       { method: "POST" }
     );
     if (result.error) {
-      toast("YOLO: " + result.error, "err");
+      toast("Auto-annotate: " + result.error, "err");
     } else {
       const boxes = result.boxes || [];
       boxes.forEach(b => {
@@ -445,9 +447,9 @@ yoloBtn.addEventListener("click", async () => {
       saveAnnotations();
       toast(`Auto-annotated: ${boxes.length} box(es)`);
     }
-  } catch (err) { toast("YOLO failed: " + err, "err"); }
+  } catch (err) { toast("Auto-annotate failed: " + err, "err"); }
   yoloBtn.disabled    = false;
-  yoloBtn.textContent = "⚡ Auto YOLO";
+  yoloBtn.textContent = "⚡ Auto-annotate";
 });
 
 // ── export ────────────────────────────────────────────────────────────────────
