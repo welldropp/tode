@@ -6,6 +6,11 @@ that the canvas painting code can share, so the app matches the product design.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+# QSS needs forward slashes, on Windows too.
+_CHECK_ICON = (Path(__file__).parent / "assets" / "check.svg").as_posix()
+
 # ── palette ─────────────────────────────────────────────────────────────────
 BG        = "#0e0f13"   # app background
 PANEL     = "#16181d"   # panels / cards
@@ -74,6 +79,7 @@ QComboBox, QLineEdit, QDoubleSpinBox, QSpinBox, QPlainTextEdit, QTextEdit {{
     padding: 6px 8px;
     selection-background-color: {ACCENT};
 }}
+QComboBox:disabled {{ color: {TEXT_MUTED}; background: {PANEL}; }}
 QComboBox:hover, QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {{
     border-color: {ACCENT};
 }}
@@ -106,7 +112,11 @@ QCheckBox::indicator {{
     width: 16px; height: 16px; border-radius: 4px;
     border: 1px solid {BORDER}; background: {PANEL_2};
 }}
-QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+QCheckBox::indicator:checked {{
+    background: {ACCENT}; border-color: {ACCENT}; image: url("{_CHECK_ICON}");
+}}
+QCheckBox:disabled {{ color: {TEXT_MUTED}; }}
+QCheckBox::indicator:checked:disabled {{ background: {BORDER}; border-color: {BORDER}; }}
 
 /* Sliders */
 QSlider::groove:horizontal {{

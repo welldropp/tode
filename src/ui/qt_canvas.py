@@ -3,8 +3,11 @@ ui/qt_canvas.py
 ────────────────
 PySide6 annotation canvas. Displays a frame (letterboxed) and supports:
 
-  • view mode    — click a box to select it, drag body to move, drag one of the
-                   8 handles to resize
+  • view mode    — click a box or polygon to select it (click again to reach
+                   the one underneath) and drag it to move it. A box has 8
+                   resize handles. On a polygon, drag a vertex to reshape it,
+                   double-click an edge to add a vertex, right-click a vertex
+                   to delete it
   • draw mode    — click-drag to draw a new bounding box
   • polygon mode — click to place vertices, double-click to close, Esc cancels
 
@@ -33,6 +36,9 @@ from PySide6.QtWidgets import QWidget
 VIEW, DRAW, POLYGON = "view", "draw", "polygon"
 
 _HANDLE = 7          # half-size of a resize handle, in pixels
+_VERTEX = 4          # radius of a polygon vertex
+_EDGE   = 6          # how close to a line a click counts as on it
+_BODY   = -1         # drag target: the whole shape instead of a handle / vertex
 _PALETTE = [
     "#00ff88", "#ff5a5a", "#4da6ff", "#ffb14d", "#c86bff",
     "#ffe14d", "#4dffd6", "#ff7ac0", "#9dff4d", "#4d7aff",
@@ -50,6 +56,8 @@ class AnnotationCanvas(QWidget):
     boxEdited     = Signal(int, float, float, float, float)
     boxSelected   = Signal(int)                          # -1 = deselect
     polygonDrawn  = Signal(object)                       # list[(nx, ny)]
+    polygonEdited   = Signal(int)
+    polygonSelected = Signal(int)
     openRequested = Signal()
 
     def __init__(self, parent=None):
@@ -65,13 +73,16 @@ class AnnotationCanvas(QWidget):
         self._mode = VIEW
         self._boxes: list = []       # list[BoundingBox]
         self._polys: list = []       # list[PolygonAnnotation]
-        self._selected = -1
+        self._selected = -1          # index into _boxes
+        self._selected_poly = -1     # index into _polys; at most one of the two is set
         self._poly_opacity = 0.35
 
         # interaction state
         self._drag_start: QPointF | None = None
         self._drag_cur:   QPointF | None = None
-        self._active_handle: int | None = None   # 0..7, or 8 = body-move
+        self._active_handle: int | None = None   # box handle / polygon vertex, or _BODY
+        self._dragged = False                    # the pointer moved since the press
+        self._on_edge = False                    # the press landed on a polygon edge
         self._poly_points: list[tuple[float, float]] = []  # normalized, in progress
 
     # ── public API ────────────────────────────────────────────────────────────
@@ -80,7 +91,7 @@ class AnnotationCanvas(QWidget):
         if mode != POLYGON:
             self._poly_points = []
         if mode != VIEW:
-            self._selected = -1
+            self._selected = self._selected_poly = -1
         self.update()
 
     def mode(self) -> str:
@@ -101,15 +112,26 @@ class AnnotationCanvas(QWidget):
 
     def set_boxes(self, boxes: list, selected: int = -1) -> None:
         self._boxes = list(boxes)
-        self._selected = selected if -1 <= selected < len(self._boxes) else -1
-        self.update()
+        self.set_selected(selected)
 
-    def set_polygons(self, polys: list) -> None:
+    def set_polygons(self, polys: list, selected: int = -1) -> None:
         self._polys = list(polys)
-        self.update()
+        self.set_selected_polygon(selected)
 
     def set_selected(self, index: int) -> None:
-        self._selected = index if -1 <= index < len(self._boxes) else -1
+        """Select a box; -1 clears the box selection."""
+        self._selected = index if 0 <= index < len(self._boxes) else -1
+        if self._selected >= 0:
+            self._selected_poly = -1
+        self._active_handle = None
+        self.update()
+
+    def set_selected_polygon(self, index: int) -> None:
+        """Select a polygon; -1 clears the polygon selection."""
+        self._selected_poly = index if 0 <= index < len(self._polys) else -1
+        if self._selected_poly >= 0:
+            self._selected = -1
+        self._active_handle = None
         self.update()
 
     def set_polygon_opacity(self, value: float) -> None:
@@ -118,7 +140,7 @@ class AnnotationCanvas(QWidget):
 
     def clear(self) -> None:
         self._boxes, self._polys, self._poly_points = [], [], []
-        self._selected = -1
+        self._selected = self._selected_poly = -1
         self.update()
 
     # ── coordinate mapping (widget ↔ normalized) ───────────────────────────────
@@ -173,8 +195,8 @@ class AnnotationCanvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         # polygons (committed)
-        for poly in self._polys:
-            self._paint_polygon(p, poly)
+        for i, poly in enumerate(self._polys):
+            self._paint_polygon(p, poly, i == self._selected_poly)
 
         # polygon in progress
         if self._mode == POLYGON and self._poly_points:
@@ -206,17 +228,7 @@ class AnnotationCanvas(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(rect)
 
-        label = f"{box.class_name}"
-        if box.confidence < 1.0:
-            label += f" {box.confidence:.2f}"
-        p.setFont(QFont("Sans", 8, QFont.Weight.Bold))
-        fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(label) + 8
-        th = fm.height() + 2
-        p.fillRect(QRectF(rect.left(), rect.top() - th, tw, th), color)
-        p.setPen(QColor("#101018"))
-        p.drawText(QRectF(rect.left() + 4, rect.top() - th, tw, th),
-                   Qt.AlignmentFlag.AlignVCenter, label)
+        self._paint_label(p, rect.topLeft(), box, color)
 
         if selected:
             p.setBrush(QBrush(QColor("#ffffff")))
@@ -224,23 +236,48 @@ class AnnotationCanvas(QWidget):
             for hp in self._handle_points(rect):
                 p.drawRect(QRectF(hp.x() - _HANDLE, hp.y() - _HANDLE, 2 * _HANDLE, 2 * _HANDLE))
 
-    def _paint_polygon(self, p: QPainter, poly) -> None:
+    def _paint_label(self, p: QPainter, anchor: QPointF, item, color: QColor) -> None:
+        """Class name and score, above *anchor*, or below it at the top edge."""
+        label = f"{item.class_name}"
+        if item.confidence < 1.0:
+            label += f" {item.confidence:.2f}"
+        p.setFont(QFont("Sans", 8, QFont.Weight.Bold))
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(label) + 8
+        th = fm.height() + 2
+        top = anchor.y() - th if anchor.y() - th >= 0 else anchor.y()
+        p.fillRect(QRectF(anchor.x(), top, tw, th), color)
+        p.setPen(QColor("#101018"))
+        p.drawText(QRectF(anchor.x() + 4, top, tw, th), Qt.AlignmentFlag.AlignVCenter, label)
+
+    def _paint_polygon(self, p: QPainter, poly, selected: bool) -> None:
         if len(poly.points) < 2:
             return
         color = _class_color(poly.class_id)
-        qpoly = QPolygonF([self._to_widget(nx, ny) for nx, ny in poly.points])
+        points = [self._to_widget(nx, ny) for nx, ny in poly.points]
         fill = QColor(color)
         fill.setAlphaF(self._poly_opacity)
         p.setBrush(QBrush(fill))
-        p.setPen(QPen(color, 2))
-        p.drawPolygon(qpoly)
+        p.setPen(QPen(color, 3 if selected else 2))
+        p.drawPolygon(QPolygonF(points))
+
+        if selected:
+            p.setBrush(QBrush(QColor("#ffffff")))
+            p.setPen(QPen(color, 1))
+            for pt in points:
+                p.drawEllipse(pt, _VERTEX, _VERTEX)
+        if selected or not self._boxes:       # otherwise the boxes carry the labels
+            self._paint_label(p, min(points, key=lambda pt: pt.y()), poly, color)
 
     # ── mouse / keyboard ──────────────────────────────────────────────────────
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
-            if event.button() == Qt.MouseButton.RightButton and self._mode == POLYGON:
-                self._poly_points = []
-                self.update()
+            if event.button() == Qt.MouseButton.RightButton:
+                if self._mode == POLYGON:
+                    self._poly_points = []
+                    self.update()
+                elif self._mode == VIEW:
+                    self._delete_vertex(QPointF(event.position()))
             return
         pos = QPointF(event.position())
 
@@ -258,28 +295,103 @@ class AnnotationCanvas(QWidget):
             self._begin_view_interaction(pos)
 
     def _begin_view_interaction(self, pos: QPointF) -> None:
-        # handle hit-test on the currently selected box first
-        if 0 <= self._selected < len(self._boxes):
+        self._active_handle = None
+        self._drag_start = pos
+        self._dragged = self._on_edge = False
+
+        # handles of the current selection take priority over everything else
+        if self._selected >= 0:
             rect = self._box_widget_rect(self._boxes[self._selected])
             for hi, hp in enumerate(self._handle_points(rect)):
                 if abs(pos.x() - hp.x()) <= _HANDLE and abs(pos.y() - hp.y()) <= _HANDLE:
                     self._active_handle = hi
-                    self._drag_start = pos
                     return
-            if rect.contains(pos):
-                self._active_handle = 8   # body move
-                self._drag_start = pos
+        elif self._selected_poly >= 0:
+            self._active_handle = self._vertex_at(pos)
+            if self._active_handle is not None:
                 return
-        # otherwise select whichever box is under the cursor (topmost last)
-        hit = -1
-        for i in range(len(self._boxes) - 1, -1, -1):
-            if self._box_widget_rect(self._boxes[i]).contains(pos):
-                hit = i
-                break
-        self._selected = hit
-        self._active_handle = None
-        self.boxSelected.emit(hit)
-        self.update()
+            self._on_edge = self._edge_at(pos) is not None
+
+        hits = self._shapes_at(pos)
+        if self._selection() in hits or self._on_edge:
+            self._active_handle = _BODY
+        else:
+            self._select_shape(hits[0] if hits else None)
+
+    # ── selection and hit-testing ─────────────────────────────────────────────
+    def _selection(self) -> tuple[str, int] | None:
+        if self._selected >= 0:
+            return "box", self._selected
+        if self._selected_poly >= 0:
+            return "polygon", self._selected_poly
+        return None
+
+    def _select_shape(self, shape: tuple[str, int] | None) -> None:
+        kind, index = shape or ("box", -1)
+        if kind == "polygon":
+            self.set_selected_polygon(index)
+            self.polygonSelected.emit(index)
+        else:
+            self._selected_poly = -1
+            self.set_selected(index)
+            self.boxSelected.emit(index)
+
+    def _shapes_at(self, pos: QPointF) -> list[tuple[str, int]]:
+        """Shapes under *pos*, topmost first. Polygons go before the boxes around
+        them, except on the border of a box."""
+        borders, inside = [], []
+        for i in reversed(range(len(self._boxes))):
+            rect = self._box_widget_rect(self._boxes[i])
+            if rect.contains(pos):
+                inner = rect.adjusted(_EDGE, _EDGE, -_EDGE, -_EDGE)
+                (inside if inner.contains(pos) else borders).append(("box", i))
+        polygons = [
+            ("polygon", i) for i in reversed(range(len(self._polys)))
+            if self._polygon_widget_shape(i).containsPoint(pos, Qt.FillRule.OddEvenFill)
+        ]
+        return borders + polygons + inside
+
+    def _polygon_widget_shape(self, index: int) -> QPolygonF:
+        return QPolygonF([self._to_widget(nx, ny) for nx, ny in self._polys[index].points])
+
+    def _vertex_at(self, pos: QPointF) -> int | None:
+        """Vertex of the selected polygon under *pos*."""
+        points = self._polys[self._selected_poly].points
+        distances = [(self._to_widget(*pt) - pos).manhattanLength() for pt in points]
+        nearest = min(range(len(points)), key=distances.__getitem__, default=None)
+        return nearest if nearest is not None and distances[nearest] <= 2 * _VERTEX else None
+
+    def _edge_at(self, pos: QPointF) -> int | None:
+        """Edge of the selected polygon under *pos*, named by its first vertex."""
+        shape = self._polygon_widget_shape(self._selected_poly)
+        for i in range(shape.count()):
+            a, b = shape.at(i), shape.at((i + 1) % shape.count())
+            ab = b - a
+            length_sq = QPointF.dotProduct(ab, ab)
+            t = QPointF.dotProduct(pos - a, ab) / length_sq if length_sq else 0.0
+            offset = pos - (a + ab * min(max(t, 0.0), 1.0))
+            if QPointF.dotProduct(offset, offset) <= _EDGE ** 2:
+                return i
+        return None
+
+    def _insert_vertex(self, pos: QPointF) -> None:
+        if self._selected_poly < 0 or self._vertex_at(pos) is not None:
+            return
+        edge = self._edge_at(pos)
+        if edge is not None:
+            self._polys[self._selected_poly].points.insert(edge + 1, self._to_norm(pos))
+            self.polygonEdited.emit(self._selected_poly)
+            self.update()
+
+    def _delete_vertex(self, pos: QPointF) -> None:
+        if self._selected_poly < 0:
+            return
+        points = self._polys[self._selected_poly].points
+        vertex = self._vertex_at(pos)
+        if vertex is not None and len(points) > 3:
+            points.pop(vertex)
+            self.polygonEdited.emit(self._selected_poly)
+            self.update()
 
     def mouseMoveEvent(self, event):
         pos = QPointF(event.position())
@@ -287,7 +399,25 @@ class AnnotationCanvas(QWidget):
             self._drag_cur = pos
             self.update()
         elif self._mode == VIEW and self._active_handle is not None and self._drag_start:
-            self._apply_edit_drag(pos)
+            if self._selected_poly >= 0:
+                self._apply_polygon_drag(pos)
+            else:
+                self._apply_edit_drag(pos)
+            self._dragged = True
+
+    def _apply_polygon_drag(self, pos: QPointF) -> None:
+        points = self._polys[self._selected_poly].points
+        if self._active_handle != _BODY:
+            points[self._active_handle] = self._to_norm(pos)
+        else:
+            (x0, y0), (x1, y1) = self._to_norm(self._drag_start), self._to_norm(pos)
+            xs, ys = [x for x, _ in points], [y for _, y in points]
+            # stop at the image border instead of deforming the outline
+            dx = min(max(x1 - x0, -min(xs)), 1.0 - max(xs))
+            dy = min(max(y1 - y0, -min(ys)), 1.0 - max(ys))
+            points[:] = [(x + dx, y + dy) for x, y in points]
+            self._drag_start = pos
+        self.update()
 
     def _apply_edit_drag(self, pos: QPointF) -> None:
         box = self._boxes[self._selected]
@@ -298,7 +428,7 @@ class AnnotationCanvas(QWidget):
         cx, cy = self._to_norm(pos)
 
         h = self._active_handle
-        if h == 8:  # move body
+        if h == _BODY:
             pnx, pny = self._to_norm(self._drag_start)
             dx, dy = cx - pnx, cy - pny
             nx1 += dx
@@ -335,10 +465,19 @@ class AnnotationCanvas(QWidget):
                 self.boxDrawn.emit(cx, cy, w, h)
             self.update()
         elif self._mode == VIEW and self._active_handle is not None:
-            b = self._boxes[self._selected]
-            self.boxEdited.emit(self._selected, b.x_center, b.y_center, b.width, b.height)
+            on_body = self._active_handle == _BODY
             self._active_handle = None
             self._drag_start = None
+            if not self._dragged:
+                hits = self._shapes_at(QPointF(event.position()))
+                if on_body and not self._on_edge and self._selection() in hits:
+                    # a second click reaches the next shape under the cursor
+                    self._select_shape(hits[(hits.index(self._selection()) + 1) % len(hits)])
+            elif self._selected_poly >= 0:
+                self.polygonEdited.emit(self._selected_poly)
+            else:
+                b = self._boxes[self._selected]
+                self.boxEdited.emit(self._selected, b.x_center, b.y_center, b.width, b.height)
 
     def mouseDoubleClickEvent(self, event):
         if self._mode == POLYGON and len(self._poly_points) >= 3:
@@ -346,6 +485,8 @@ class AnnotationCanvas(QWidget):
             self._poly_points = []
             self.polygonDrawn.emit(pts)
             self.update()
+        elif self._mode == VIEW:
+            self._insert_vertex(QPointF(event.position()))
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape and self._mode == POLYGON:

@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.model_catalog import ALL_MODELS
 from core.settings import Settings
-from utils.config import RTDETR_MODELS
 
 # Settings whose change requires re-running detection (not just re-filtering).
 _REDETECT_KEYS = {"checkpoint", "device", "precision", "input_size",
@@ -71,9 +71,9 @@ class SettingsDialog(QDialog):
         form.setSpacing(10)
 
         self.checkpoint = QComboBox()
-        self.checkpoint.addItems(RTDETR_MODELS)
+        self.checkpoint.addItems(ALL_MODELS)
         cur = settings.get("checkpoint")
-        if cur not in RTDETR_MODELS:
+        if cur not in ALL_MODELS:
             self.checkpoint.addItem(cur)
         self.checkpoint.setCurrentText(cur)
 

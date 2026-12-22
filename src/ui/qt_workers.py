@@ -12,6 +12,7 @@ import os
 from PySide6.QtCore import QThread, Signal
 
 from core.annotation_manager import AnnotationManager
+from core.annotation_options import AnnotationOptions
 from core.auto_annotator import AutoAnnotator
 from core.frame_extractor import FrameExtractor
 from core.image_frame_extractor import ImageFrameExtractor
@@ -69,11 +70,11 @@ class LoadWorker(QThread):
 
 
 class DetectWorker(QThread):
-    """Runs RT-DETR on a single frame or on every frame.
+    """Auto-annotates a single frame or every frame.
 
-    Loads the selected model first (downloading it from the HuggingFace Hub if
-    it isn't cached yet) — on this background thread, so the UI never freezes
-    while a model is fetched. Optional ByteTrack tracking for full-video runs.
+    Loads the selected models first (downloading them if they aren't cached
+    yet) — on this background thread, so the UI never freezes while a model is
+    fetched. Optional ByteTrack tracking for full-video runs.
     """
 
     progress = Signal(int, int)
@@ -85,38 +86,36 @@ class DetectWorker(QThread):
         self,
         manager: AnnotationManager,
         index: int | None,
-        conf: float,
-        model_id: str | None = None,
+        options: AnnotationOptions,
         track: bool = False,
     ):
         super().__init__()
         self.manager = manager
         self.index = index              # None → all frames
-        self.conf = conf
-        self.model_id = model_id
+        self.options = options
         self.track = track
 
     def run(self):
         try:
-            detector = self.manager.detector
-            # Ensure the selected model is the one loaded; reload (which
-            # downloads if missing) happens here on the worker thread.
-            if self.model_id and (
-                getattr(detector, "model_id", None) != self.model_id
-                or not detector.is_loaded()
-            ):
-                self.status.emit(f"Loading model {self.model_id}…")
-                detector.reload(self.model_id)
-            detector.confidence = self.conf
+            opts = self.options
+            self.status.emit(f"Loading {opts.label}… (weights download on first use)")
+            self.manager.detector.configure(opts)
+            self.status.emit(f"Running {opts.label}…")
 
             if self.index is None:
                 self.manager.auto_annotate_all(
                     progress_callback=lambda d, t: self.progress.emit(d, t),
                     track=self.track,
+                    output_boxes=opts.output_boxes,
+                    output_polygons=opts.output_polygons,
                 )
                 self.done.emit(self.manager.annotated_count)
             else:
-                self.manager.auto_annotate_frame(self.index)
+                self.manager.auto_annotate_frame(
+                    self.index,
+                    output_boxes=opts.output_boxes,
+                    output_polygons=opts.output_polygons,
+                )
                 self.done.emit(self.index)
         except Exception as exc:               # noqa: BLE001 - surfaced to UI
             log.error(f"Detection failed: {exc}", exc_info=True)

@@ -6,7 +6,8 @@ PySide6 main window for tode. A thin controller over the headless core:
     QMainWindow ── AnnotationCanvas
         │
         ├── LoadWorker   → AnnotationManager (video / image / folder)
-        ├── DetectWorker → AutoAnnotator (RT-DETR) → boxes
+        ├── ModelPanel   → AnnotationOptions (model, prompts, thresholds, outputs)
+        ├── DetectWorker → AutoAnnotator (options) → boxes and / or polygons
         └── dialogs: settings · classes · export · health · logs
 
 Every UI action maps onto an AnnotationManager call; the manager owns all state.
@@ -20,8 +21,8 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -31,18 +32,21 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from core.annotation_options import AnnotationOptions
 from core.audit_log import get_audit_log
 from core.settings import Settings
 from core.time_tracker import AnnotationTimer
 from models.annotation_model import BoundingBox, ImageClassification, PolygonAnnotation
+from ui.model_panel import ModelPanel
 from ui.qt_canvas import DRAW, POLYGON, VIEW, AnnotationCanvas
 from ui.qt_workers import DetectWorker, LoadWorker
-from utils.config import APP_VERSION, OUTPUT_DIR, RTDETR_MODELS
+from utils.config import APP_VERSION, OUTPUT_DIR
 from utils.logger import get_logger
 
 log = get_logger("ui.qt_main_window")
@@ -54,14 +58,14 @@ _IMAGE_EXTS = "*.jpg *.jpeg *.png *.bmp *.tiff *.tif *.webp"
 class TodeMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"tode {APP_VERSION} — RT-DETR annotation")
-        self.resize(1280, 820)
+        self.setWindowTitle(f"tode {APP_VERSION} — image & video annotation")
+        self.resize(1360, 880)
 
         self.settings = Settings()
         self.manager = None
         self.current_index = 0
         self._indices: list[int] = []
-        self._class_ids: dict[str, int] = {}
+        self._classes_before_load: dict[str, int] = {}
         self._busy = False
         self._worker = None
         self.timer = AnnotationTimer()
@@ -87,6 +91,8 @@ class TodeMainWindow(QMainWindow):
         self.canvas.boxEdited.connect(self._on_box_edited)
         self.canvas.boxSelected.connect(self._on_box_selected)
         self.canvas.polygonDrawn.connect(self._on_polygon_drawn)
+        self.canvas.polygonEdited.connect(self._on_polygon_edited)
+        self.canvas.polygonSelected.connect(self._on_polygon_selected)
         self.canvas.openRequested.connect(self._open_source)
 
         central = QWidget()
@@ -129,7 +135,6 @@ class TodeMainWindow(QMainWindow):
 
     def _build_panel(self) -> QWidget:
         panel = QWidget()
-        panel.setFixedWidth(280)
         v = QVBoxLayout(panel)
 
         v.addWidget(QLabel("<b>Mode</b>"))
@@ -140,25 +145,8 @@ class TodeMainWindow(QMainWindow):
         mode_row.addWidget(self.mode_combo)
         v.addLayout(mode_row)
 
-        v.addWidget(QLabel("<b>RT-DETR model</b>"))
-        self.model_combo = QComboBox()
-        self.model_combo.addItems(RTDETR_MODELS)
-        _saved_model = self.settings.get("checkpoint")
-        if _saved_model not in RTDETR_MODELS:
-            self.model_combo.addItem(_saved_model)
-        self.model_combo.setCurrentText(_saved_model)
-        self.model_combo.currentTextChanged.connect(self._on_model_change)
-        v.addWidget(self.model_combo)
-
-        conf_row = QHBoxLayout()
-        conf_row.addWidget(QLabel("Confidence"))
-        self.conf_spin = QDoubleSpinBox()
-        self.conf_spin.setRange(0.05, 0.95)
-        self.conf_spin.setSingleStep(0.05)
-        self.conf_spin.setValue(float(self.settings.get("confidence")))
-        self.conf_spin.valueChanged.connect(self._on_conf_change)
-        conf_row.addWidget(self.conf_spin)
-        v.addLayout(conf_row)
+        self.model_panel = ModelPanel(self.settings, self._manual_classes)
+        v.addWidget(self.model_panel)
 
         self.detect_btn = QPushButton("⚡ Detect Frame")
         self.detect_btn.setObjectName("primary")
@@ -176,12 +164,13 @@ class TodeMainWindow(QMainWindow):
         )
         v.addWidget(self.track_check)
 
-        v.addWidget(QLabel("<b>Class for new box</b>"))
+        v.addWidget(QLabel("<b>Class for new annotation</b>"))
         self.class_edit = QLineEdit("object")
         v.addWidget(self.class_edit)
 
         v.addWidget(QLabel("<b>Annotations</b>"))
         self.box_list = QListWidget()
+        self.box_list.setMinimumHeight(130)
         self.box_list.currentRowChanged.connect(self._on_list_row)
         v.addWidget(self.box_list, 1)
 
@@ -189,7 +178,7 @@ class TodeMainWindow(QMainWindow):
         self.del_btn = QPushButton("🗑 Delete")
         self.del_btn.setObjectName("danger")
         self.clear_btn = QPushButton("Clear frame")
-        self.del_btn.clicked.connect(self._delete_selected_box)
+        self.del_btn.clicked.connect(self._delete_selected)
         self.clear_btn.clicked.connect(self._clear_frame)
         del_row.addWidget(self.del_btn)
         del_row.addWidget(self.clear_btn)
@@ -199,7 +188,13 @@ class TodeMainWindow(QMainWindow):
         self.classify_btn.clicked.connect(self._classify_frame)
         v.addWidget(self.classify_btn)
 
-        return panel
+        scroll = QScrollArea()
+        scroll.setWidget(panel)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setFixedWidth(350)
+        return scroll
 
     def _build_toolbar(self):
         tb = self.addToolBar("Main")
@@ -288,7 +283,11 @@ class TodeMainWindow(QMainWindow):
         self._worker.start()
 
     def _on_loaded(self, manager):
+        # The user's class list carries over; ids saved with the project win.
+        for name in self._manual_classes():
+            manager.class_id_for(name)
         self.manager = manager
+        self.model_panel.refresh_classes()
         self._indices = manager.all_frame_indices()
         self.current_index = 0
         self._set_busy(False)
@@ -324,14 +323,15 @@ class TodeMainWindow(QMainWindow):
         frame = self.manager._read_frame_reliable(ann, idx) if ann else None
         self.canvas.set_image_bgr(frame)
         self.canvas.set_boxes(ann.boxes if ann else [], selected=-1)
-        self.canvas.set_polygons(ann.polygons if ann else [])
+        self.canvas.set_polygons(ann.polygons if ann else [], selected=-1)
         self.counter.setText(f"Frame {pos + 1} / {len(self._indices)}")
         self.frame_slider.blockSignals(True)
         self.frame_slider.setValue(pos)
         self.frame_slider.blockSignals(False)
         self._refresh_box_list()
 
-    def _refresh_box_list(self):
+    def _refresh_box_list(self, selected: int = -1):
+        """List the frame's boxes, then its polygons; *selected* is a row."""
         self.box_list.blockSignals(True)
         self.box_list.clear()
         ann = self._current_ann()
@@ -339,6 +339,19 @@ class TodeMainWindow(QMainWindow):
             for i, b in enumerate(ann.boxes):
                 src = "AUTO" if b.confidence < 1.0 else "MAN "
                 self.box_list.addItem(f"[{i:02d}] {src} {b.class_name}")
+            for i, p in enumerate(ann.polygons):
+                src = "AUTO" if p.confidence < 1.0 else "MAN "
+                self.box_list.addItem(
+                    f"[{i:02d}] {src} {p.class_name} · polygon, {len(p.points)} pts"
+                )
+        self._select_row(selected)
+        self.box_list.blockSignals(False)
+
+    def _select_row(self, row: int):
+        self.box_list.blockSignals(True)
+        self.box_list.setCurrentRow(row)
+        if row < 0:
+            self.box_list.clearSelection()
         self.box_list.blockSignals(False)
 
     def _current_ann(self):
@@ -363,24 +376,35 @@ class TodeMainWindow(QMainWindow):
     def _on_mode_change(self, index: int):
         self.canvas.set_mode({0: VIEW, 1: DRAW, 2: POLYGON}.get(index, VIEW))
 
-    # ── box operations (mapped to AnnotationManager) ───────────────────────────
-    def _class_id_for(self, name: str) -> int:
-        name = name.strip() or "object"
-        if name not in self._class_ids:
-            self._class_ids[name] = len(self._class_ids)
-        return self._class_ids[name]
+    # ── classes ───────────────────────────────────────────────────────────────
+    @property
+    def _class_ids(self) -> dict[str, int]:
+        """Class name → id: the project's list, or a provisional one before loading."""
+        return self.manager.class_ids if self.manager else self._classes_before_load
 
+    def _manual_classes(self) -> list[str]:
+        return self.manager.manual_classes() if self.manager else list(self._classes_before_load)
+
+    def _new_annotation_class(self) -> tuple[int, str]:
+        """Id and name of the class typed for new annotations."""
+        name = self.class_edit.text().strip() or "object"
+        cid = self.manager.class_id_for(name)
+        # Reuse the project's spelling, so one id never carries two names.
+        name = next(known for known, known_id in self._class_ids.items() if known_id == cid)
+        self.model_panel.refresh_classes()
+        return cid, name
+
+    # ── box / polygon operations (mapped to AnnotationManager) ─────────────────
     def _on_box_drawn(self, cx, cy, w, h):
         ann = self._current_ann()
         if not ann:
             return
         self.timer.touch()
-        name = self.class_edit.text().strip() or "object"
-        box = BoundingBox(self._class_id_for(name), name, cx, cy, w, h, 1.0)
-        self.manager.add_box(ann.frame_index, box)
+        cid, name = self._new_annotation_class()
+        self.manager.add_box(ann.frame_index, BoundingBox(cid, name, cx, cy, w, h, 1.0))
         self.audit.record("box_added", target=f"frame:{ann.frame_index}", cls=name)
         self.canvas.set_boxes(ann.boxes, selected=len(ann.boxes) - 1)
-        self._refresh_box_list()
+        self._refresh_box_list(selected=len(ann.boxes) - 1)
 
     def _on_box_edited(self, index, cx, cy, w, h):
         # The canvas mutated the BoundingBox object in place; just refresh views.
@@ -388,125 +412,142 @@ class TodeMainWindow(QMainWindow):
         ann = self._current_ann()
         if ann:
             self.audit.record("box_edited", target=f"frame:{ann.frame_index}", index=index)
-        self._refresh_box_list()
+        self._refresh_box_list(selected=index)
 
     def _on_box_selected(self, index):
-        self.box_list.blockSignals(True)
-        self.box_list.setCurrentRow(index)
-        self.box_list.blockSignals(False)
-
-    def _on_list_row(self, row):
-        self.canvas.set_selected(row)
-
-    def _delete_selected_box(self):
-        ann = self._current_ann()
-        row = self.box_list.currentRow()
-        if ann and 0 <= row < len(ann.boxes):
-            self.timer.touch()
-            self.manager.remove_box(ann.frame_index, row)
-            self.audit.record("box_deleted", target=f"frame:{ann.frame_index}", index=row)
-            self.canvas.set_boxes(ann.boxes, selected=-1)
-            self._refresh_box_list()
-
-    def _clear_frame(self):
-        ann = self._current_ann()
-        if ann:
-            self.manager.clear_frame(ann.frame_index)
-            self.audit.record("frame_cleared", target=f"frame:{ann.frame_index}")
-            self.canvas.set_boxes(ann.boxes, selected=-1)
-            self._refresh_box_list()
+        self._select_row(index)
 
     def _on_polygon_drawn(self, points):
         ann = self._current_ann()
         if not ann:
             return
         self.timer.touch()
-        name = self.class_edit.text().strip() or "object"
-        poly = PolygonAnnotation(self._class_id_for(name), name, points, 1.0)
-        self.manager.add_polygon(ann.frame_index, poly)
+        cid, name = self._new_annotation_class()
+        self.manager.add_polygon(ann.frame_index, PolygonAnnotation(cid, name, points, 1.0))
         self.audit.record(
             "polygon_added", target=f"frame:{ann.frame_index}", cls=name, points=len(points)
         )
-        self.canvas.set_polygons(ann.polygons)
+        self.canvas.set_polygons(ann.polygons, selected=len(ann.polygons) - 1)
+        self._refresh_box_list(selected=len(ann.boxes) + len(ann.polygons) - 1)
+
+    def _on_polygon_edited(self, index):
+        # Like a box, the polygon was changed in place.
+        self.timer.touch()
+        ann = self._current_ann()
+        if ann:
+            self.audit.record("polygon_edited", target=f"frame:{ann.frame_index}", index=index)
+            self._refresh_box_list(selected=len(ann.boxes) + index)
+
+    def _on_polygon_selected(self, index):
+        ann = self._current_ann()
+        if ann:
+            self._select_row(len(ann.boxes) + index)
+
+    def _on_list_row(self, row):
+        ann = self._current_ann()
+        n_boxes = len(ann.boxes) if ann else 0
+        if row >= n_boxes:
+            self.canvas.set_selected_polygon(row - n_boxes)
+        else:
+            self.canvas.set_selected(row)
+
+    def _delete_selected(self):
+        ann = self._current_ann()
+        row = self.box_list.currentRow()
+        if not ann or not 0 <= row < len(ann.boxes) + len(ann.polygons):
+            return
+        self.timer.touch()
+        target = f"frame:{ann.frame_index}"
+        if row < len(ann.boxes):
+            self.manager.remove_box(ann.frame_index, row)
+            self.audit.record("box_deleted", target=target, index=row)
+        else:
+            index = row - len(ann.boxes)
+            self.manager.remove_polygon(ann.frame_index, index)
+            self.audit.record("polygon_deleted", target=target, index=index)
+        self._refresh_annotations()
+
+    def _clear_frame(self):
+        ann = self._current_ann()
+        if ann:
+            self.manager.clear_frame(ann.frame_index)
+            self.audit.record("frame_cleared", target=f"frame:{ann.frame_index}")
+            self._refresh_annotations()
+
+    def _refresh_annotations(self):
+        """Redraw the frame's annotations with nothing selected."""
+        ann = self._current_ann()
+        self.canvas.set_boxes(ann.boxes if ann else [])
+        self.canvas.set_polygons(ann.polygons if ann else [])
+        self._refresh_box_list()
 
     def _classify_frame(self):
         ann = self._current_ann()
         if not ann:
             return
         self.timer.touch()
-        name = self.class_edit.text().strip() or "object"
-        self.manager.set_classification(
-            ann.frame_index, ImageClassification(self._class_id_for(name), name, 1.0)
-        )
+        cid, name = self._new_annotation_class()
+        self.manager.set_classification(ann.frame_index, ImageClassification(cid, name, 1.0))
         self.audit.record("frame_classified", target=f"frame:{ann.frame_index}", cls=name)
         self._set_status(f"Frame classified as '{name}'.")
 
-    # ── RT-DETR detection ─────────────────────────────────────────────────────
+    # ── auto-annotation ───────────────────────────────────────────────────────
     def _run_detect(self):
         ann = self._current_ann()
-        if not ann or self._busy:
-            return
-        self._set_busy(True, "Running RT-DETR on this frame…")
+        if ann and (options := self._checked_options()):
+            self._start_detect(ann.frame_index, options, self._on_detect_one)
+
+    def _run_detect_all(self):
+        if self.manager and (options := self._checked_options()):
+            self._start_detect(None, options, self._on_detect_all)
+
+    def _checked_options(self) -> AnnotationOptions | None:
+        """Options for a new run, or None (after telling the user why) if it can't start."""
+        if self._busy:
+            return None
+        options = self.model_panel.options()
+        problem = options.problem()
+        if problem:
+            QMessageBox.information(self, "Auto-annotation", problem)
+            return None
+        return options
+
+    def _start_detect(self, index: int | None, options: AnnotationOptions, on_done):
+        self._set_busy(True, f"Running {options.label}…")
         self._worker = DetectWorker(
-            self.manager, ann.frame_index, self.conf_spin.value(),
-            model_id=self.model_combo.currentText(),
+            self.manager, index, options,
+            track=index is None and self.track_check.isChecked(),
         )
         self._worker.status.connect(self._set_status)
-        self._worker.done.connect(self._on_detect_one)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.done.connect(on_done)
         self._worker.error.connect(self._on_worker_error)
         self._worker.start()
 
     def _on_detect_one(self, idx):
         self._set_busy(False)
         self._show_frame(self.current_index)
-        ann = self._current_ann()
-        n = len(ann.boxes) if ann else 0
-        self._seed_classes_from_model()
+        ann = self.manager.get_annotation(idx)
+        options = self._worker.options
         self.audit.record(
-            "detect_frame", target=f"frame:{idx}", boxes=n,
-            model=self.model_combo.currentText(),
+            "detect_frame", target=f"frame:{idx}", boxes=len(ann.boxes),
+            polygons=len(ann.polygons), model=options.model_id,
         )
-        self._set_status(f"RT-DETR: {n} object(s).")
-
-    def _run_detect_all(self):
-        if not self.manager or self._busy:
-            return
-        self._set_busy(True, "Running RT-DETR on all frames…")
-        self._worker = DetectWorker(
-            self.manager, None, self.conf_spin.value(),
-            model_id=self.model_combo.currentText(),
-            track=self.track_check.isChecked(),
+        self._set_status(
+            f"{options.label}: {len(ann.boxes)} box(es), {len(ann.polygons)} polygon(s)."
         )
-        self._worker.status.connect(self._set_status)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.done.connect(self._on_detect_all)
-        self._worker.error.connect(self._on_worker_error)
-        self._worker.start()
 
     def _on_detect_all(self, count):
         self._set_busy(False)
-        self._seed_classes_from_model()
         self._show_frame(self.current_index)
+        options = self._worker.options
         self.audit.record(
             "detect_all", annotated=count, total=self.manager.total_count,
-            model=self.model_combo.currentText(), track=self.track_check.isChecked(),
+            model=options.model_id, track=self._worker.track,
         )
-        self._set_status(f"RT-DETR complete — {count}/{self.manager.total_count} annotated.")
-
-    def _seed_classes_from_model(self):
-        if self.manager:
-            for cid, cname in self.manager.detector.class_names.items():
-                self._class_ids.setdefault(cname, cid)
-
-    def _on_conf_change(self):
-        if self.manager:
-            self.manager.detector.confidence = self.conf_spin.value()
-
-    def _on_model_change(self, model: str):
-        # Non-blocking: the DetectWorker loads (and downloads if missing) the
-        # selected model on the next Detect click, off the UI thread — so
-        # switching models never freezes the window during a download.
-        self._set_status(f"Model '{model}' selected — loads on next detect.")
+        self._set_status(
+            f"{options.label} complete — {count}/{self.manager.total_count} annotated."
+        )
 
     # ── save / export ─────────────────────────────────────────────────────────
     def _save(self):
@@ -530,11 +571,15 @@ class TodeMainWindow(QMainWindow):
             return
         from ui.dialogs.export_dialog import ExportDialog, default_export_dir
         boxes = sum(len(a.boxes) for a in self.manager._annotations.values())
+        polygons = sum(len(a.polygons) for a in self.manager._annotations.values())
         n_below = sum(1 for a in self.manager._annotations.values()
                       for b in a.boxes if b.confidence < 0.5)
-        n_empty = sum(1 for a in self.manager._annotations.values() if not a.boxes)
+        n_empty = sum(1 for a in self.manager._annotations.values()
+                      if not (a.boxes or a.polygons))
         default_dir = default_export_dir(os.path.join(OUTPUT_DIR, "exports"))
-        dlg = ExportDialog(self, default_dir, self.manager.total_count, boxes, n_below, n_empty)
+        dlg = ExportDialog(
+            self, default_dir, self.manager.total_count, boxes, polygons, n_below, n_empty,
+        )
         if not dlg.exec() or not dlg.options:
             return
         opts = dlg.options
@@ -543,10 +588,15 @@ class TodeMainWindow(QMainWindow):
             count = self._run_export(opts)
             self.audit.record("dataset_exported", target=opts["out_dir"],
                               fmt=opts["format"], annotations=count, split=opts["split"])
-            QMessageBox.information(
-                self, "Export complete",
-                f"Exported {count} annotation(s) as {opts['format'].upper()} to:\n{opts['out_dir']}",
+            message = (
+                f"Exported {count} annotation(s) as {opts['format'].upper()} to:\n{opts['out_dir']}"
             )
+            if polygons and opts["format"] in ("pascal_voc", "csv"):
+                message += (
+                    f"\n\nThis format stores boxes only, so {polygons} polygon(s) were left "
+                    "out. Use COCO or YOLO to export them."
+                )
+            QMessageBox.information(self, "Export complete", message)
         except Exception as exc:          # noqa: BLE001
             self.audit.record("export_failed", target=opts["out_dir"],
                               fmt=opts["format"], error=str(exc))
@@ -562,7 +612,9 @@ class TodeMainWindow(QMainWindow):
         cls = exporters.get(opts["format"], YOLOExporter)
         labels_dir = self.manager.l_store.base_dir
         images_dir = getattr(self.manager.extractor, "output_dir", labels_dir)
-        class_names = [n for n, _ in sorted(self._class_ids.items(), key=lambda kv: kv[1])]
+        # Exporters look names up by position, so unused ids need a placeholder.
+        names = {cid: name for name, cid in self._class_ids.items()}
+        class_names = [names.get(i, f"class_{i}") for i in range(max(names, default=-1) + 1)]
         os.makedirs(opts["out_dir"], exist_ok=True)
         count = cls(
             labels_dir=labels_dir, images_dir=images_dir,
@@ -577,7 +629,7 @@ class TodeMainWindow(QMainWindow):
         stems = sorted(
             f"frame_{a.frame_index:06d}"
             for a in self.manager._annotations.values()
-            if a.boxes or opts.get("include_empty")
+            if a.boxes or a.polygons or opts.get("include_empty")
         )
         random.Random(42).shuffle(stems)
         n = len(stems)
@@ -597,17 +649,14 @@ class TodeMainWindow(QMainWindow):
 
     def _open_settings(self):
         from ui.dialogs.settings_dialog import SettingsDialog
+        self.model_panel.store_settings()
         dlg = SettingsDialog(self.settings, self)
         result = dlg.exec()
+        self.model_panel.load_settings()
         if result == 2:          # Reset → reopen with defaults
             self.settings.save()
             return self._open_settings()
         if result:               # Applied
-            self.conf_spin.setValue(float(self.settings.get("confidence")))
-            self.model_combo.setCurrentText(self.settings.get("checkpoint"))
-            if self.manager:
-                self.manager.detector.confidence = float(self.settings.get("confidence"))
-                self.manager.detector.iou = float(self.settings.get("nms_iou"))
             self.audit.record("settings_changed", redetect=dlg.needs_redetect())
             extra = " Re-run Detect to apply model/size changes." if dlg.needs_redetect() else ""
             self._set_status("Settings applied." + extra)
@@ -616,11 +665,12 @@ class TodeMainWindow(QMainWindow):
     def _open_classes(self):
         from ui.dialogs.class_manager import ClassManagerDialog
         ClassManagerDialog(self, self.manager, self._class_ids).exec()
-        self._refresh_box_list()
+        self.model_panel.refresh_classes()
+        self._refresh_annotations()
 
     def _open_health(self):
         from ui.dialogs.dataset_health import DatasetHealthDialog
-        DatasetHealthDialog(self, self.manager, float(self.conf_spin.value())).exec()
+        DatasetHealthDialog(self, self.manager, self.model_panel.options().confidence).exec()
 
     # ── helpers ───────────────────────────────────────────────────────────────
     def _on_progress(self, done, total):
@@ -662,8 +712,10 @@ class TodeMainWindow(QMainWindow):
             self.time_label.setText(f"⏱ {total}")
 
     def closeEvent(self, event):
-        """Persist timing and record the session end on window close."""
+        """Persist settings and timing, and record the session end on window close."""
         try:
+            self.model_panel.store_settings()
+            self.settings.save()
             if self.manager:
                 self.timer.save(self._timing_path())
         except OSError:

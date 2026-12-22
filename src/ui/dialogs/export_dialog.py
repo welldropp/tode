@@ -33,7 +33,7 @@ class ExportDialog(QDialog):
     """Collects export options; read `.options` after exec() returns accepted."""
 
     def __init__(self, parent, default_dir: str, n_frames: int, n_boxes: int,
-                 n_below: int = 0, n_empty: int = 0):
+                 n_polygons: int = 0, n_below: int = 0, n_empty: int = 0):
         super().__init__(parent)
         self.setWindowTitle("Export dataset")
         self.setMinimumWidth(500)
@@ -61,7 +61,9 @@ class ExportDialog(QDialog):
         head = QHBoxLayout()
         head.addWidget(self._section("SPLIT"))
         head.addStretch(1)
-        head.addWidget(QLabel(f"{n_boxes:,} boxes · {n_frames:,} frames"))
+        head.addWidget(QLabel(
+            f"{n_boxes:,} boxes · {n_polygons:,} polygons · {n_frames:,} frames"
+        ))
         root.addLayout(head)
         split_row = QHBoxLayout()
         self.train = self._pct("train", 70)
@@ -79,7 +81,7 @@ class ExportDialog(QDialog):
         self.write_tracks = QCheckBox("Write track IDs as attributes")
         self.write_tracks.setChecked(True)
         self.include_below = QCheckBox(f"Include boxes below confidence threshold  ({n_below})")
-        self.include_empty = QCheckBox(f"Include frames with zero boxes as negatives  ({n_empty})")
+        self.include_empty = QCheckBox(f"Include frames without annotations as negatives  ({n_empty})")
         for cb in (self.copy_images, self.write_tracks, self.include_below, self.include_empty):
             root.addWidget(cb)
 
