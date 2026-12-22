@@ -7,8 +7,8 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QMouseEvent  # noqa: E402
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl  # noqa: E402
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -322,6 +322,29 @@ class TestMainWindow:
         yaml = (out / "data.yaml").read_text()
         assert "nc: 23" in yaml and "22: zebra" in yaml and "2: car" in yaml
         assert (out / "labels_seg" / "frame_000000.txt").exists()
+
+    @pytest.mark.parametrize(("name", "opened"), [
+        ("clip.MP4", ("video", "clip.MP4")), ("photo.jpg", ("image", "photo.jpg")),
+        ("shots", ("image_folder", "shots")), ("notes.txt", None),
+    ])
+    def test_dropped_files_are_opened(self, window, image_folder, monkeypatch, name, opened):
+        calls = []
+        monkeypatch.setattr("ui.qt_main_window.QInputDialog.getInt", lambda *a: (1, True))
+        monkeypatch.setattr(
+            window, "_start_load",
+            lambda kind, path, step=1: calls.append((kind, os.path.basename(path))),
+        )
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(image_folder.parent / name))])
+        copy, left = Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+        keys = Qt.KeyboardModifier.NoModifier
+        enter = QDragEnterEvent(QPoint(50, 50), copy, mime, left, keys)
+        QApplication.sendEvent(window, enter)
+        assert enter.isAccepted()
+        QApplication.sendEvent(window, QDropEvent(QPointF(50, 50), copy, mime, left, keys))
+        assert calls == []                      # deferred until the drop has returned
+        QApplication.processEvents()
+        assert calls == ([opened] if opened else [])
 
     def test_choices_are_restored_on_the_next_start(self, window):
         _choose(window.model_panel, ENSEMBLE)

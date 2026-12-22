@@ -55,11 +55,16 @@ _VIDEO_EXTS = "*.mp4 *.avi *.mov *.mkv *.webm *.flv *.wmv"
 _IMAGE_EXTS = "*.jpg *.jpeg *.png *.bmp *.tiff *.tif *.webp"
 
 
+def _has_ext(path: str, patterns: str) -> bool:
+    return "*" + os.path.splitext(path)[1].lower() in patterns.split()
+
+
 class TodeMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"tode {APP_VERSION} — image & video annotation")
         self.resize(1360, 880)
+        self.setAcceptDrops(True)
 
         self.settings = Settings()
         self.manager = None
@@ -243,13 +248,31 @@ class TodeMainWindow(QMainWindow):
             self, "Open video or image", "",
             f"Media ({_VIDEO_EXTS} {_IMAGE_EXTS})",
         )
-        if not path:
-            return
-        ext = os.path.splitext(path)[1].lower()
-        if ext in {".mp4", ".avi", ".mov", ".mkv", ".webm", ".flv", ".wmv"}:
+        if path:
+            self._open_path(path)
+
+    def _open_path(self, path: str):
+        """Open a video, an image, or a folder of images."""
+        if os.path.isdir(path):
+            self._start_load("image_folder", path)
+        elif _has_ext(path, _VIDEO_EXTS):
             self._open_video(path)
-        else:
+        elif _has_ext(path, _IMAGE_EXTS):
             self._start_load("image", path)
+        else:
+            self._set_status(f"Unsupported file type: {os.path.basename(path)}")
+
+    def dragEnterEvent(self, event):
+        if not self._busy and any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        path = next((u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()), "")
+        if path:
+            event.acceptProposedAction()
+            # Return first: opening a video shows a dialog, which would hold up
+            # the application the file was dragged from.
+            QTimer.singleShot(0, lambda: self._open_path(path))
 
     def _open_video(self, path: str | None = None):
         if not path:

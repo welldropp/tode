@@ -126,6 +126,8 @@ Already have an older checkout? Run `pip install -r requirements.txt` again: RF-
 | `🖼 Image` | Pick a single image |
 | `📁 Folder` | Pick a folder of images |
 
+**Drag and drop** a video, an image, or a folder of images onto the window to open it.
+
 **Click the canvas** when no source is loaded to open the file picker directly.
 
 **Supported video formats:** MP4, AVI, MOV, MKV, WEBM, FLV, WMV
